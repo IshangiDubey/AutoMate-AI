@@ -1,0 +1,17 @@
+{
+  "name": "automate-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A general-purpose autonomous AI assistant with intelligent agents",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev --workspace=server\" \"npm run dev --workspace=client\""
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}
