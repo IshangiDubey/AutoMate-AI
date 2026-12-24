@@ -1,6 +1,7 @@
 
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import {
+  ArrowLeft,
   ArrowUp,
   Bot,
   Paperclip,
@@ -10,15 +11,18 @@ import {
   FileText,
   Search,
   Wallet,
-  CalendarDays,
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   MoreHorizontal,
   ChevronDown,
   Command,
-  X,
 } from 'lucide-react';
+import type { AuthUser } from '../services/authService';
+import {
+  getConversations,
+  type ConversationSummary,
+} from '../services/workspaceService';
 
 type Message = {
   id: number;
@@ -55,13 +59,48 @@ const suggestions = [
 
 const initialMessages: Message[] = [];
 
-function AIAssistant() {
+type AIAssistantProps = {
+  initialPrompt?: string;
+  initialAgent?: string;
+  user?: AuthUser | null;
+  onBack?: () => void;
+};
+
+function getInitials(name?: string) {
+  if (!name) return 'ID';
+  const parts = name.trim().split(/\s+/);
+  return parts
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('') || 'ID';
+}
+
+function AIAssistant({ initialPrompt, initialAgent, user, onBack }: AIAssistantProps) {
   const [messages, setMessages] = useState<Message[]>(initialMessages);
-  const [input, setInput] = useState('');
-  const [selectedAgent, setSelectedAgent] = useState('Auto');
+  const [input, setInput] = useState(initialPrompt ?? '');
+  const [selectedAgent, setSelectedAgent] = useState(initialAgent ?? 'Auto');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [showAgents, setShowAgents] = useState(false);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    getConversations()
+      .then((list) => {
+        if (active) setConversations(list);
+      })
+      .catch(() => {
+        // Leave empty state gracefully if unreachable
+      });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const userInitials = getInitials(user?.name);
+  const displayName = user?.name || 'My Account';
 
   const sendMessage = () => {
     const trimmed = input.trim();
@@ -153,15 +192,30 @@ function AIAssistant() {
               RECENT CONVERSATIONS
             </p>
 
-            <div className="mt-4 flex flex-col items-center py-8 text-center">
-              <MessageSquare size={22} color="#C8B7BD" />
-              <p className="mt-3 text-xs font-medium" style={{ color: '#897B80' }}>
-                No conversations yet
-              </p>
-              <p className="mt-1 text-[10px]" style={{ color: '#B2A5A9' }}>
-                Your conversations will appear here.
-              </p>
-            </div>
+            {conversations.length === 0 ? (
+              <div className="mt-4 flex flex-col items-center py-8 text-center">
+                <MessageSquare size={22} color="#C8B7BD" />
+                <p className="mt-3 text-xs font-medium" style={{ color: '#897B80' }}>
+                  No conversations yet
+                </p>
+                <p className="mt-1 text-[10px]" style={{ color: '#B2A5A9' }}>
+                  Your conversations will appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-1">
+                {conversations.map((conv) => (
+                  <button
+                    key={conv.id}
+                    className="w-full truncate rounded-lg px-3 py-2 text-left text-xs transition hover:bg-[#FCF3F5]"
+                    style={{ color: '#4E2031' }}
+                    title={conv.title}
+                  >
+                    {conv.title}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="mt-auto border-t p-4" style={{ borderColor: '#EEE3E5' }}>
@@ -170,10 +224,10 @@ function AIAssistant() {
                 className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold"
                 style={{ background: '#F7E8EC', color: '#642D40' }}
               >
-                ID
+                {userInitials}
               </div>
-              <div>
-                <p className="text-xs font-semibold">My Account</p>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold">{displayName}</p>
                 <p className="text-[10px]" style={{ color: '#897B80' }}>
                   Personal workspace
                 </p>
@@ -198,6 +252,19 @@ function AIAssistant() {
                 className="rounded-lg p-2 hover:bg-[#F8F3F2]"
               >
                 <PanelLeftOpen size={19} color="#897B80" />
+              </button>
+            )}
+
+            {onBack && (
+              <button
+                onClick={onBack}
+                aria-label="Back to Dashboard"
+                title="Back to Dashboard"
+                className="flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition hover:bg-[#FCF3F5]"
+                style={{ borderColor: '#EEE3E5', color: '#642D40' }}
+              >
+                <ArrowLeft size={14} />
+                <span className="hidden sm:inline">Dashboard</span>
               </button>
             )}
 
@@ -358,7 +425,7 @@ function AIAssistant() {
                       className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
                       style={{ background: '#F7E8EC', color: '#642D40' }}
                     >
-                      ID
+                      {userInitials}
                     </div>
                   )}
                 </div>

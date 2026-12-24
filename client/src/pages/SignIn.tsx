@@ -1,13 +1,30 @@
-
 import { useRef, useState } from 'react';
+import { ApiError } from '../services/api';
+import {
+  loginUser,
+  registerUser,
+  type AuthUser,
+} from '../services/authService';
 
 type AuthMode = 'login' | 'signup';
 
-function SignIn() {
+type SignInProps = {
+  onAuthSuccess?: (user: AuthUser) => void;
+  statusNotice?: string | null;
+};
+
+function SignIn({ onAuthSuccess, statusNotice }: SignInProps) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
+
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement>(null);
 
@@ -30,20 +47,41 @@ function SignIn() {
     }
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const switchMode = (nextMode: AuthMode) => {
+    setMode(nextMode);
+    setErrorMessage(null);
+  };
 
-    // Authentication will be connected to the backend next.
-    alert(
-      mode === 'login'
-        ? 'Login backend integration is coming next.'
-        : 'Registration backend integration is coming next.'
-    );
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setErrorMessage(null);
+
+    if (mode === 'signup' && password !== confirmPassword) {
+      setErrorMessage('Passwords do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const user =
+        mode === 'login'
+          ? await loginUser({ email, password })
+          : await registerUser({ name: fullName, email, password });
+
+      onAuthSuccess?.(user);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        setErrorMessage(error.message);
+      } else {
+        setErrorMessage('Authentication failed. Please try again.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleSocialLogin = (provider: string) => {
-    // OAuth integration will be implemented through the backend.
-    alert(`${provider} authentication will be connected next.`);
+    setErrorMessage(`${provider} OAuth integration is not configured yet.`);
   };
 
   return (
@@ -84,12 +122,18 @@ function SignIn() {
             </p>
           </div>
 
+          {statusNotice && (
+            <div className="mb-4 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-[11px] leading-relaxed text-amber-100">
+              {statusNotice}
+            </div>
+          )}
+
           {/* Authentication Tabs */}
           <div className="mb-5 grid grid-cols-2 rounded-xl border border-white/15 bg-black/20 p-1">
 
             <button
               type="button"
-              onClick={() => setMode('login')}
+              onClick={() => switchMode('login')}
               className={`rounded-lg py-2.5 text-sm font-medium transition ${
                 mode === 'login'
                   ? 'bg-blue-600 text-white shadow-lg'
@@ -101,7 +145,7 @@ function SignIn() {
 
             <button
               type="button"
-              onClick={() => setMode('signup')}
+              onClick={() => switchMode('signup')}
               className={`rounded-lg py-2.5 text-sm font-medium transition ${
                 mode === 'signup'
                   ? 'bg-blue-600 text-white shadow-lg'
@@ -126,6 +170,15 @@ function SignIn() {
             </p>
           </div>
 
+          {errorMessage && (
+            <div
+              role="alert"
+              className="mt-4 rounded-xl border border-rose-400/40 bg-rose-500/20 px-3 py-2 text-xs text-rose-100"
+            >
+              {errorMessage}
+            </div>
+          )}
+
           {/* Email Authentication */}
           <form
             className="mt-5 space-y-3"
@@ -141,8 +194,11 @@ function SignIn() {
 
                 <input
                   type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
                   placeholder="Enter your full name"
                   autoComplete="name"
+                  minLength={2}
                   required
                   className="w-full rounded-xl border border-white/20 bg-white/10 px-3.5 py-3 text-sm text-white outline-none placeholder:text-slate-300 focus:border-blue-400 focus:ring-2 focus:ring-blue-400/30"
                 />
@@ -157,6 +213,8 @@ function SignIn() {
 
               <input
                 type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
                 autoComplete="email"
                 required
@@ -174,6 +232,8 @@ function SignIn() {
 
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
                   autoComplete={
                     mode === 'login'
@@ -207,6 +267,8 @@ function SignIn() {
 
                   <input
                     type={showConfirmPassword ? 'text' : 'password'}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Confirm your password"
                     autoComplete="new-password"
                     minLength={8}
@@ -244,7 +306,7 @@ function SignIn() {
                   type="button"
                   className="text-blue-300 hover:text-blue-200"
                   onClick={() =>
-                    alert('Password reset will be connected next.')
+                    setErrorMessage('Password reset will be connected in a future milestone.')
                   }
                 >
                   Forgot password?
@@ -274,9 +336,16 @@ function SignIn() {
             {/* Submit */}
             <button
               type="submit"
-              className="w-full rounded-xl bg-gradient-to-r from-blue-600 to-violet-600 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-900/30 transition hover:brightness-110"
+              disabled={submitting}
+              className="w-full rounded-xl bg-gradient-to-r from-blue-600 to-violet-600 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-900/30 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {mode === 'login' ? 'Sign In' : 'Create Account'}
+              {submitting
+                ? mode === 'login'
+                  ? 'Signing in...'
+                  : 'Creating account...'
+                : mode === 'login'
+                  ? 'Sign In'
+                  : 'Create Account'}
             </button>
 
           </form>
@@ -342,7 +411,7 @@ function SignIn() {
             <button
               type="button"
               onClick={() =>
-                setMode(mode === 'login' ? 'signup' : 'login')
+                switchMode(mode === 'login' ? 'signup' : 'login')
               }
               className="font-semibold text-blue-300 hover:text-blue-200"
             >

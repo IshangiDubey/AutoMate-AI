@@ -28,8 +28,16 @@ import {
   Menu,
   X,
   ChevronDown,
+  LogOut,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import type { AuthUser } from '../services/authService';
+import {
+  getRecentTasks,
+  getTaskSummary,
+  type TaskItem,
+  type TaskSummary,
+} from '../services/workspaceService';
 
 const colors = {
   background: '#F8F3F2',
@@ -89,14 +97,61 @@ const quickActions = [
   },
 ];
 
-type DashboardProps = {
-  onNavigate: (page: string) => void;
+type NavigatePayload = {
+  prompt?: string;
+  agent?: string;
 };
 
-function Dashboard({ onNavigate }: DashboardProps) {
+type DashboardProps = {
+  onNavigate: (page: string, payload?: NavigatePayload) => void;
+  user?: AuthUser | null;
+  onLogout?: () => void;
+};
+
+function getInitials(name?: string) {
+  if (!name) return 'ID';
+  const parts = name.trim().split(/\s+/);
+  return parts
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? '')
+    .join('') || 'ID';
+}
+
+function Dashboard({ onNavigate, user, onLogout }: DashboardProps) {
   const [activePage, setActivePage] = useState('Overview');
   const [prompt, setPrompt] = useState('');
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [summary, setSummary] = useState<TaskSummary>({
+    completed: 0,
+    inProgress: 0,
+    pending: 0,
+    failed: 0,
+    total: 0,
+  });
+  const [recentTasks, setRecentTasks] = useState<TaskItem[]>([]);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+
+    Promise.all([getTaskSummary(), getRecentTasks()])
+      .then(([taskSummary, tasks]) => {
+        if (!active) return;
+        setSummary(taskSummary);
+        setRecentTasks(tasks);
+      })
+      .catch(() => {
+        // Keep empty defaults silently if stats are temporarily unavailable
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const userInitials = getInitials(user?.name);
+  const displayName = user?.name || 'My Account';
+  const firstName = user?.name?.trim().split(/\s+/)[0];
 
   const selectPage = (page: string) => {
     if (page === 'AI Assistant') {
@@ -109,9 +164,10 @@ function Dashboard({ onNavigate }: DashboardProps) {
   };
 
   const handleSubmit = () => {
-    if (!prompt.trim()) return;
+    const trimmed = prompt.trim();
+    if (!trimmed) return;
 
-    onNavigate('AI Assistant');
+    onNavigate('AI Assistant', { prompt: trimmed });
   };
 
   return (
@@ -258,15 +314,26 @@ function Dashboard({ onNavigate }: DashboardProps) {
               className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold"
               style={{ background: colors.roseLight, color: colors.burgundy }}
             >
-              ID
+              {userInitials}
             </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-semibold">My Account</p>
+              <p className="truncate text-xs font-semibold">{displayName}</p>
               <p className="text-[10px]" style={{ color: colors.muted }}>
                 Personal workspace
               </p>
             </div>
-            <MoreHorizontal size={18} color={colors.muted} />
+            {onLogout ? (
+              <button
+                onClick={onLogout}
+                title="Sign out"
+                aria-label="Sign out"
+                className="rounded-lg p-1.5 transition hover:bg-[#FCF3F5]"
+              >
+                <LogOut size={16} color={colors.muted} />
+              </button>
+            ) : (
+              <MoreHorizontal size={18} color={colors.muted} />
+            )}
           </div>
         </div>
       </aside>
@@ -316,10 +383,10 @@ function Dashboard({ onNavigate }: DashboardProps) {
                 className="flex h-9 w-9 items-center justify-center rounded-full text-xs font-bold"
                 style={{ background: colors.burgundy, color: 'white' }}
               >
-                ID
+                {userInitials}
               </div>
               <div className="hidden sm:block">
-                <p className="text-xs font-semibold">My Workspace</p>
+                <p className="text-xs font-semibold">{displayName}</p>
                 <p className="text-[10px]" style={{ color: colors.muted }}>Free plan</p>
               </div>
               <ChevronDown size={14} color={colors.muted} />
@@ -335,7 +402,7 @@ function Dashboard({ onNavigate }: DashboardProps) {
                   YOUR PERSONAL AI WORKSPACE
                 </p>
                 <h2 className="text-2xl font-bold tracking-tight md:text-[30px]" style={{ color: colors.burgundyDark }}>
-                  Welcome back!
+                  {firstName ? `Welcome back, ${firstName}!` : 'Welcome back!'}
                 </h2>
                 <p className="mt-2 text-sm" style={{ color: colors.muted }}>
                   What would you like to accomplish today?
@@ -476,24 +543,52 @@ function Dashboard({ onNavigate }: DashboardProps) {
                   <MoreHorizontal size={19} color={colors.muted} />
                 </div>
 
-                <div className="flex min-h-[180px] flex-col items-center justify-center py-6 text-center">
-                  <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full" style={{ background: colors.roseSoft }}>
-                    <Activity size={21} color={colors.rose} />
+                {recentTasks.length === 0 ? (
+                  <div className="flex min-h-[180px] flex-col items-center justify-center py-6 text-center">
+                    <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full" style={{ background: colors.roseSoft }}>
+                      <Activity size={21} color={colors.rose} />
+                    </div>
+                    <h4 className="text-xs font-semibold" style={{ color: colors.burgundyDark }}>
+                      Your activity will appear here
+                    </h4>
+                    <p className="mt-2 max-w-xs text-[11px] leading-5" style={{ color: colors.muted }}>
+                      Start a task with one of your AI agents and track your progress here.
+                    </p>
+                    <button
+                      onClick={() => selectPage('AI Assistant')}
+                      className="mt-4 text-xs font-semibold"
+                      style={{ color: colors.rose }}
+                    >
+                      Start your first task <ArrowRight size={13} className="ml-1 inline" />
+                    </button>
                   </div>
-                  <h4 className="text-xs font-semibold" style={{ color: colors.burgundyDark }}>
-                    Your activity will appear here
-                  </h4>
-                  <p className="mt-2 max-w-xs text-[11px] leading-5" style={{ color: colors.muted }}>
-                    Start a task with one of your AI agents and track your progress here.
-                  </p>
-                  <button
-                    onClick={() => selectPage('AI Assistant')}
-                    className="mt-4 text-xs font-semibold"
-                    style={{ color: colors.rose }}
-                  >
-                    Start your first task <ArrowRight size={13} className="ml-1 inline" />
-                  </button>
-                </div>
+                ) : (
+                  <div className="space-y-3">
+                    {recentTasks.slice(0, 5).map((task) => (
+                      <button
+                        key={task.id}
+                        onClick={() => selectPage('AI Assistant')}
+                        className="flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition hover:bg-[#FCF3F5]"
+                        style={{ borderColor: colors.border }}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold" style={{ color: colors.burgundyDark }}>
+                            {task.objective}
+                          </p>
+                          <p className="mt-1 text-[10px]" style={{ color: colors.muted }}>
+                            {task.selectedAgents?.join(', ') || 'Auto'} · {new Date(task.createdAt).toLocaleDateString()}
+                          </p>
+                        </div>
+                        <span
+                          className="shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold capitalize"
+                          style={{ background: colors.roseLight, color: colors.burgundy }}
+                        >
+                          {task.status.replace('_', ' ')}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </section>
 
               <section className="rounded-2xl border bg-white p-5" style={{ borderColor: colors.border }}>
@@ -513,9 +608,9 @@ function Dashboard({ onNavigate }: DashboardProps) {
 
                 <div className="space-y-4">
                   {[
-                    { label: 'Completed tasks', value: '0', icon: CheckCircle2 },
-                    { label: 'Tasks in progress', value: '0', icon: Clock3 },
-                    { label: 'Pending tasks', value: '0', icon: Activity },
+                    { label: 'Completed tasks', value: String(summary.completed), icon: CheckCircle2 },
+                    { label: 'Tasks in progress', value: String(summary.inProgress), icon: Clock3 },
+                    { label: 'Pending tasks', value: String(summary.pending), icon: Activity },
                   ].map((item) => {
                     const Icon = item.icon;
                     return (
