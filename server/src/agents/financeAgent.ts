@@ -7,11 +7,12 @@ import {
   PAYMENT_METHODS,
 } from '../models/index.js';
 import { ToolError } from '../tools/types.js';
-import type {
-  AgentCapabilities,
-  AgentExecutionContext,
-  AgentStepResult,
-  SpecialistAgent,
+import {
+  buildApprovalPauseResult,
+  type AgentCapabilities,
+  type AgentExecutionContext,
+  type AgentStepResult,
+  type SpecialistAgent,
 } from './types.js';
 
 const financeActionPlanSchema = z.discriminatedUnion('action', [
@@ -106,11 +107,6 @@ const ACTION_TO_TOOL_ID: Record<FinanceToolAction, string> = {
   get_budget_status: 'finance.get_budget_status',
   compare_periods: 'finance.compare_periods',
 };
-
-const APPROVAL_REQUIRED_ACTIONS = new Set<FinanceToolAction>([
-  'delete_transaction',
-  'manage_budget',
-]);
 
 /**
  * Specialised Personal Finance / Expense Agent (`'Finance'`).
@@ -224,8 +220,6 @@ export class FinanceAgent implements SpecialistAgent {
     const { action: _action, ...toolInput } = plannedAction;
     void _action;
 
-    const requiresApproval = APPROVAL_REQUIRED_ACTIONS.has(plannedAction.action);
-
     // 3. Execute strictly via ToolExecutionEngine (Zod, scopes, ownership, approval, exact math)
     try {
       const record = await context.toolExecutor.execute({
@@ -237,14 +231,20 @@ export class FinanceAgent implements SpecialistAgent {
         taskId: context.taskId,
         stepIndex: context.step.stepIndex,
         executionId:
-          requiresApproval && context.approval?.executionId
+          context.approval?.toolId === toolId && context.approval.executionId
             ? context.approval.executionId
             : undefined,
         idempotencyKey: `${context.taskId}:step:${context.step.stepIndex}:attempt:${context.attempt}:${toolId}`,
         timeoutMs: Math.min(context.remainingDurationMs, 10_000),
         signal: context.signal,
-        approval: requiresApproval ? context.approval ?? null : null,
+        approval: context.approval?.toolId === toolId ? context.approval : null,
+        requireApprovalForMediumRisk: context.requireApprovalForMediumRisk,
+        allowApprovalPause: context.allowApprovalPause,
       });
+
+      if (record.status === 'awaiting_approval') {
+        return buildApprovalPauseResult(record, totalUsage);
+      }
 
       if (record.status !== 'completed') {
         return {

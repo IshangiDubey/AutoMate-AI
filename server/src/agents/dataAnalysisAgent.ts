@@ -3,11 +3,12 @@ import { accumulateUsage, createUnavailableUsage } from '../llm/usage.js';
 import type { DatasetFormat } from '../models/index.js';
 import { PYTHON_DATA_ANALYSIS_SCRIPT } from '../tools/builtin/data/pythonAnalysisScript.js';
 import { ToolError } from '../tools/types.js';
-import type {
-  AgentCapabilities,
-  AgentExecutionContext,
-  AgentStepResult,
-  SpecialistAgent,
+import {
+  buildApprovalPauseResult,
+  type AgentCapabilities,
+  type AgentExecutionContext,
+  type AgentStepResult,
+  type SpecialistAgent,
 } from './types.js';
 
 const narrativeSchema = z.object({
@@ -223,10 +224,25 @@ export class DataAnalysisAgent implements SpecialistAgent {
         userScopes: context.userScopes,
         taskId: context.taskId,
         stepIndex: context.step.stepIndex,
+        executionId:
+          context.approval?.toolId === 'sandbox.execute_code' &&
+          context.approval.executionId
+            ? context.approval.executionId
+            : undefined,
         idempotencyKey: `${context.taskId}:step:${context.step.stepIndex}:attempt:${context.attempt}:analyze`,
         timeoutMs: Math.min(context.remainingDurationMs, 20_000),
         signal: context.signal,
+        approval:
+          context.approval?.toolId === 'sandbox.execute_code'
+            ? context.approval
+            : null,
+        requireApprovalForMediumRisk: context.requireApprovalForMediumRisk,
+        allowApprovalPause: context.allowApprovalPause,
       });
+
+      if (sandboxRecord.status === 'awaiting_approval') {
+        return buildApprovalPauseResult(sandboxRecord, totalUsage);
+      }
 
       sandboxExecutionId = sandboxRecord.executionId;
 

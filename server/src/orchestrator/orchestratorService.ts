@@ -12,6 +12,7 @@ import {
   ExecutionStepModel,
   MessageModel,
   TaskModel,
+  UserModel,
   type AgentType,
 } from '../models/index.js';
 import { getTaskEventEmitter } from '../realtime/emitterRegistry.js';
@@ -63,6 +64,8 @@ export interface OrchestratorServiceOptions {
   checkpointer?: BaseCheckpointSaver;
   approvalTtlMs?: number;
   verifyWithLlm?: boolean;
+  /** Optional hook used by tests to resolve stored user preferences without MongoDB. */
+  getRequireApprovalForMediumRisk?: (userId: string) => Promise<boolean>;
 }
 
 export class OrchestratorService {
@@ -75,7 +78,13 @@ export class OrchestratorService {
   private readonly checkpointer: BaseCheckpointSaver;
   private readonly approvalTtlMs: number;
   private readonly verifyWithLlm: boolean;
-  private readonly activeTaskIds = new Set<string>();
+  private readonly getRequireApprovalForMediumRisk?: (
+    userId: string,
+  ) => Promise<boolean>;
+  private readonly activeTasks = new Map<
+    string,
+    { userId: string; controller: AbortController }
+  >();
 
   constructor(options: OrchestratorServiceOptions = {}) {
     this.llmProviderFactory = options.llmProvider
@@ -90,7 +99,22 @@ export class OrchestratorService {
     this.checkpointer = options.checkpointer ?? new MemorySaver();
     this.approvalTtlMs = options.approvalTtlMs ?? env.TASK_APPROVAL_TTL_MS;
     this.verifyWithLlm = options.verifyWithLlm ?? true;
+    this.getRequireApprovalForMediumRisk =
+      options.getRequireApprovalForMediumRisk;
   }
+
+  private async resolveMediumRiskPreference(userId: string): Promise<boolean> {
+    if (this.getRequireApprovalForMediumRisk) {
+      return Boolean(await this.getRequireApprovalForMediumRisk(userId));
+    }
+    const userDoc = await UserModel.findById(userId)
+      .select('preferences.requireApprovalForMediumRisk')
+      .lean<{ preferences?: { requireApprovalForMediumRisk?: boolean } } | null>();
+    return Boolean(userDoc?.preferences?.requireApprovalForMediumRisk);
+  }
+
+  private getTaskSignal = (taskId: string): AbortSignal | undefined =>
+    this.activeTasks.get(taskId)?.controller.signal;
 
   private getEventSink(): OrchestratorEventSink | null {
     if (this.explicitEventSink !== undefined) {
@@ -110,6 +134,7 @@ export class OrchestratorService {
       checkpointer: this.checkpointer,
       approvalTtlMs: this.approvalTtlMs,
       verifyWithLlm: this.verifyWithLlm,
+      getTaskSignal: this.getTaskSignal,
     });
   }
 
@@ -197,8 +222,14 @@ export class OrchestratorService {
     const userScopes: string[] = Array.isArray(input.userScopes)
       ? [...input.userScopes]
       : [...DEFAULT_USER_SCOPES[userRole]];
+    const requireApprovalForMediumRisk =
+      await this.resolveMediumRiskPreference(input.userId);
 
-    this.activeTaskIds.add(taskId);
+    const taskController = new AbortController();
+    this.activeTasks.set(taskId, {
+      userId: input.userId,
+      controller: taskController,
+    });
 
     void graph
       .invoke(
@@ -207,6 +238,7 @@ export class OrchestratorService {
           userId: input.userId,
           userRole,
           userScopes,
+          requireApprovalForMediumRisk,
           conversationId,
           objective: input.objective,
           preferredAgent,
@@ -221,6 +253,7 @@ export class OrchestratorService {
           stepAttempts: {},
           observations: [],
           pendingApproval: null,
+          pendingApprovalRequest: null,
           approvalDecisions: [],
           lastFailureDiagnosis: null,
           lastError: null,
@@ -239,6 +272,9 @@ export class OrchestratorService {
         },
       )
       .catch(async (err: unknown) => {
+        if (taskController.signal.aborted) {
+          return;
+        }
         const message =
           err instanceof Error
             ? err.message
@@ -258,7 +294,9 @@ export class OrchestratorService {
         });
       })
       .finally(() => {
-        this.activeTaskIds.delete(taskId);
+        if (this.activeTasks.get(taskId)?.controller === taskController) {
+          this.activeTasks.delete(taskId);
+        }
       });
 
     return {
@@ -336,7 +374,11 @@ export class OrchestratorService {
       decisionNote: input.note ?? null,
     });
 
-    this.activeTaskIds.add(taskId);
+    const resumeController = new AbortController();
+    this.activeTasks.set(taskId, {
+      userId: input.userId,
+      controller: resumeController,
+    });
     void graph
       .invoke(
         new Command({
@@ -356,6 +398,9 @@ export class OrchestratorService {
         },
       )
       .catch(async (err: unknown) => {
+        if (resumeController.signal.aborted) {
+          return;
+        }
         const message =
           err instanceof Error
             ? err.message
@@ -375,7 +420,9 @@ export class OrchestratorService {
         });
       })
       .finally(() => {
-        this.activeTaskIds.delete(taskId);
+        if (this.activeTasks.get(taskId)?.controller === resumeController) {
+          this.activeTasks.delete(taskId);
+        }
       });
 
     return approvalDoc.toJSON();
@@ -402,6 +449,13 @@ export class OrchestratorService {
     taskDoc.completedAt = new Date();
     await taskDoc.save();
 
+    // Abort active graph controller & any active tool/Docker executions owned by this user.
+    const active = this.activeTasks.get(taskId);
+    if (active && active.userId === userId) {
+      active.controller.abort(new Error('Task cancelled by user.'));
+    }
+    this.toolExecutionEngine.cancelTaskExecutions(taskId, userId);
+
     await ApprovalRequestModel.updateMany(
       { taskId, userId, status: 'pending' },
       { $set: { status: 'expired', decidedAt: new Date(), decisionNote: 'Task cancelled.' } },
@@ -414,6 +468,11 @@ export class OrchestratorService {
     });
 
     return taskDoc.toJSON();
+  }
+
+  /** Test/observability helper: returns whether a task has an active AbortController. */
+  hasActiveTask(taskId: string): boolean {
+    return this.activeTasks.has(taskId);
   }
 
   async getTaskSnapshot(userId: string, taskId: string) {

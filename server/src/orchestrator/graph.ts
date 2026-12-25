@@ -49,6 +49,8 @@ export interface OrchestratorGraphDeps {
   checkpointer?: BaseCheckpointSaver;
   approvalTtlMs?: number;
   verifyWithLlm?: boolean;
+  /** Provides an AbortSignal for cancelling active graph, tool, and sandbox execution. */
+  getTaskSignal?: (taskId: string) => AbortSignal | undefined;
 }
 
 function withUpdatedDuration(state: OrchestratorGraphState) {
@@ -100,7 +102,20 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
     checkpointer = new MemorySaver(),
     approvalTtlMs = 30 * 60 * 1000,
     verifyWithLlm = true,
+    getTaskSignal,
   } = deps;
+
+  const isTaskAborted = (state: OrchestratorGraphState): boolean =>
+    state.status === 'cancelled' ||
+    Boolean(getTaskSignal?.(state.taskId)?.aborted);
+
+  const cancelledUpdate = () => ({
+    status: 'cancelled' as const,
+    error: 'Cancelled by user.',
+    pendingApproval: null,
+    pendingApprovalRequest: null,
+    nextRoute: 'fail_task',
+  });
 
   const getStepExecutionId = (
     taskId: string,
@@ -126,6 +141,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
 
   const graph = new StateGraph(OrchestratorStateAnnotation)
     .addNode('detect_intent', async (state) => {
+      if (isTaskAborted(state)) return cancelledUpdate();
       const budgetCheck = checkBudget(state.budget, state.usage, state.startedAtMs);
       if (!budgetCheck.withinBudget) {
         return {
@@ -187,6 +203,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
     })
 
     .addNode('create_plan', async (state) => {
+      if (isTaskAborted(state)) return cancelledUpdate();
       const loopErr = checkIterationGuard(state);
       if (loopErr) {
         return {
@@ -299,6 +316,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
     })
 
     .addNode('select_next_step', async (state) => {
+      if (isTaskAborted(state)) return cancelledUpdate();
       const loopErr = checkIterationGuard(state);
       if (loopErr) {
         return {
@@ -334,11 +352,25 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
       const registeredTool = nextStep.toolName
         ? toolRegistry?.get(nextStep.toolName)
         : undefined;
+      const approvalPolicy = {
+        requireApprovalForMediumRisk: state.requireApprovalForMediumRisk,
+      };
       const toolRequiresApproval = registeredTool
-        ? doesToolRequireApproval(registeredTool)
+        ? doesToolRequireApproval(registeredTool, approvalPolicy)
         : false;
+      const hasSpecialistAgent = agentRegistry.has(nextStep.agent);
+      const agentWillResolveConcreteTool =
+        Boolean(toolExecutionEngine) &&
+        hasSpecialistAgent &&
+        !nextStep.toolName;
 
-      if (nextStep.requiresApproval || toolRequiresApproval) {
+      // Pause upfront when:
+      //  - a registered tool requires approval, OR
+      //  - the planner flagged requiresApproval and we are NOT delegating an unresolved
+      //    tool step to a ToolExecutionEngine-backed specialist agent (which resolves the
+      //    exact toolId + canonical inputHash inside execute_step and bounces to
+      //    request_approval via allowApprovalPause before any execution occurs).
+      if (toolRequiresApproval || (nextStep.requiresApproval && !agentWillResolveConcreteTool)) {
         const existingDecision = hasApprovalForStep(
           state.approvalDecisions,
           nextStep.stepIndex,
@@ -376,25 +408,32 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
      * duplicated when LangGraph replays the interrupted node on resume).
      */
     .addNode('request_approval', async (state) => {
+      if (isTaskAborted(state)) return cancelledUpdate();
       const step = state.plan.find((s) => s.stepIndex === state.currentStepIndex);
       if (!step) {
         return {
           status: 'failed' as const,
           error: 'Could not locate step requiring approval.',
+          pendingApprovalRequest: null,
           nextRoute: 'fail_task',
         };
       }
 
-      const registeredTool = step.toolName
-        ? toolRegistry?.get(step.toolName)
-        : undefined;
+      const agentReq = state.pendingApprovalRequest;
+      const registeredTool = agentReq?.toolId
+        ? toolRegistry?.get(agentReq.toolId)
+        : step.toolName
+          ? toolRegistry?.get(step.toolName)
+          : undefined;
       const nextAttempt = (state.stepAttempts[String(step.stepIndex)] ?? 0) + 1;
-      const boundExecutionId = registeredTool
-        ? getStepExecutionId(state.taskId, step.stepIndex, nextAttempt)
-        : null;
+      const boundExecutionId = agentReq?.executionId
+        ? agentReq.executionId
+        : registeredTool
+          ? getStepExecutionId(state.taskId, step.stepIndex, nextAttempt)
+          : null;
 
-      let boundInputHash: string | null = null;
-      if (registeredTool) {
+      let boundInputHash: string | null = agentReq?.inputHash ?? null;
+      if (!boundInputHash && registeredTool) {
         const candidateInput = resolveToolInput(step);
         const parsed = registeredTool.inputSchema.safeParse(candidateInput);
         boundInputHash = computeInputHash(
@@ -402,11 +441,20 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
         );
       }
 
+      const approvalPolicy = {
+        requireApprovalForMediumRisk: state.requireApprovalForMediumRisk,
+      };
       const approvalSummary =
+        agentReq?.summary ??
         step.approvalReason ??
-        (registeredTool && doesToolRequireApproval(registeredTool)
-          ? getApprovalReason(registeredTool)
+        (registeredTool && doesToolRequireApproval(registeredTool, approvalPolicy)
+          ? getApprovalReason(registeredTool, approvalPolicy)
           : `Approve sensitive action for step "${step.title}" (${step.agent}).`);
+
+      const resolvedToolId = agentReq?.toolId ?? registeredTool?.id ?? step.toolName ?? null;
+      const resolvedRiskLevel =
+        agentReq?.riskLevel ??
+        (registeredTool?.riskLevel === 'high' ? 'high' : step.riskLevel);
 
       const expiresAt = new Date(Date.now() + approvalTtlMs);
       const pendingApproval = await persistence.createApprovalRequest(
@@ -414,17 +462,17 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
         state.userId,
         {
           stepIndex: step.stepIndex,
-          toolId: registeredTool?.id ?? step.toolName ?? null,
+          toolId: resolvedToolId,
           executionId: boundExecutionId,
           inputHash: boundInputHash,
-          actionType: step.toolName ?? `${step.agent}:sensitive_action`,
-          riskLevel: registeredTool?.riskLevel === 'high' ? 'high' : step.riskLevel,
+          actionType: resolvedToolId ?? `${step.agent}:sensitive_action`,
+          riskLevel: resolvedRiskLevel,
           summary: approvalSummary,
-          payload: {
+          payload: agentReq?.payload ?? {
             title: step.title,
             description: step.description,
             agent: step.agent,
-            toolName: step.toolName,
+            toolName: resolvedToolId,
             executionId: boundExecutionId,
             inputHash: boundInputHash,
           },
@@ -467,6 +515,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
         status: 'awaiting_approval' as const,
         plan: updatedPlan,
         pendingApproval,
+        pendingApprovalRequest: null,
         iterationCount: state.iterationCount + 1,
         nextRoute: 'approval_gate',
       };
@@ -574,6 +623,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
     })
 
     .addNode('execute_step', async (state) => {
+      if (isTaskAborted(state)) return cancelledUpdate();
       const step = state.plan.find((s) => s.stepIndex === state.currentStepIndex);
       if (!step) {
         return {
@@ -661,6 +711,12 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
             state.startedAtMs,
           );
           const stepController = new AbortController();
+          const taskSignal = getTaskSignal?.(state.taskId);
+          const onTaskAbort = () => stepController.abort(taskSignal?.reason);
+          if (taskSignal?.aborted) {
+            return cancelledUpdate();
+          }
+          taskSignal?.addEventListener('abort', onTaskAbort, { once: true });
           const stepTimer = setTimeout(() => {
             stepController.abort(
               new Error('Step exceeded remaining task duration budget'),
@@ -681,7 +737,34 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
               timeoutMs: Math.min(remainingDurationMs, tool.timeoutMs),
               signal: stepController.signal,
               approval: approvalBinding,
+              requireApprovalForMediumRisk: state.requireApprovalForMediumRisk,
+              allowApprovalPause: true,
             });
+
+            if (isTaskAborted(state) || execRecord.status === 'cancelled') {
+              return cancelledUpdate();
+            }
+
+            if (execRecord.status === 'awaiting_approval') {
+              return {
+                iterationCount: state.iterationCount + 1,
+                pendingApprovalRequest: {
+                  toolId: execRecord.toolId,
+                  executionId: execRecord.executionId,
+                  inputHash: execRecord.inputHash,
+                  riskLevel: execRecord.riskLevel,
+                  summary:
+                    execRecord.error ??
+                    `Approval required for tool "${execRecord.toolId}".`,
+                  payload: {
+                    sanitizedInput: execRecord.sanitizedInput,
+                    executionId: execRecord.executionId,
+                    inputHash: execRecord.inputHash,
+                  },
+                },
+                nextRoute: 'request_approval',
+              };
+            }
 
             const durationMs =
               execRecord.durationMs ?? Date.now() - startedAt.getTime();
@@ -777,6 +860,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
             };
           } finally {
             clearTimeout(stepTimer);
+            taskSignal?.removeEventListener('abort', onTaskAbort);
           }
         }
       }
@@ -828,6 +912,12 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
         state.startedAtMs,
       );
       const stepController = new AbortController();
+      const taskSignal = getTaskSignal?.(state.taskId);
+      const onTaskAbort = () => stepController.abort(taskSignal?.reason);
+      if (taskSignal?.aborted) {
+        return cancelledUpdate();
+      }
+      taskSignal?.addEventListener('abort', onTaskAbort, { once: true });
       const stepTimer = setTimeout(() => {
         stepController.abort(new Error('Step exceeded remaining task duration budget'));
       }, Math.max(100, remainingDurationMs));
@@ -866,7 +956,28 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
           lastFailureDiagnosis: state.lastFailureDiagnosis,
           toolExecutor: toolExecutionEngine,
           approval: agentApproval,
+          requireApprovalForMediumRisk: state.requireApprovalForMediumRisk,
+          allowApprovalPause: true,
         });
+
+        if (isTaskAborted(state) || result.errorCode === 'TOOL_CANCELLED') {
+          return cancelledUpdate();
+        }
+
+        if (result.approvalRequest) {
+          const nextUsage = result.usage
+            ? {
+                ...recordLlmUsage(state.usage, result.usage),
+                durationMs: Math.max(0, Date.now() - state.startedAtMs),
+              }
+            : withUpdatedDuration(state);
+          return {
+            usage: nextUsage,
+            pendingApprovalRequest: result.approvalRequest,
+            iterationCount: state.iterationCount + 1,
+            nextRoute: 'request_approval',
+          };
+        }
 
         const durationMs = Date.now() - startedAt.getTime();
         const nextUsage = result.usage
@@ -973,10 +1084,12 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
         };
       } finally {
         clearTimeout(stepTimer);
+        taskSignal?.removeEventListener('abort', onTaskAbort);
       }
     })
 
     .addNode('observe_result', async (state) => {
+      if (isTaskAborted(state)) return cancelledUpdate();
       const latestObs = state.observations[state.observations.length - 1];
       if (!latestObs) {
         return {
@@ -1073,6 +1186,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
     })
 
     .addNode('diagnose_and_retry', async (state) => {
+      if (isTaskAborted(state)) return cancelledUpdate();
       const step = state.plan.find((s) => s.stepIndex === state.currentStepIndex);
       if (!step) {
         return {
@@ -1161,6 +1275,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
     })
 
     .addNode('verify_outcome', async (state) => {
+      if (isTaskAborted(state)) return cancelledUpdate();
       await persistence.updateTaskState(state.taskId, state.userId, {
         status: 'verifying',
         usage: withUpdatedDuration(state),
@@ -1284,6 +1399,31 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
     .addNode('fail_task', async (state) => {
       const durationMs = Math.max(0, Date.now() - state.startedAtMs);
       const finalUsage = { ...state.usage, durationMs };
+      const cancelled = isTaskAborted(state);
+
+      if (cancelled) {
+        if (state.status !== 'cancelled') {
+          await persistence.updateTaskState(state.taskId, state.userId, {
+            status: 'cancelled',
+            plan: state.plan,
+            usage: finalUsage,
+            error: state.error ?? 'Cancelled by user.',
+            completedAt: new Date(),
+          });
+          eventSink?.emitTaskFailed(state.userId, {
+            taskId: state.taskId,
+            status: 'cancelled',
+            error: state.error ?? 'Cancelled by user.',
+          });
+        }
+        return {
+          status: 'cancelled' as const,
+          usage: finalUsage,
+          error: state.error ?? 'Cancelled by user.',
+          nextRoute: 'end',
+        };
+      }
+
       const errorMessage = state.error ?? 'Task failed.';
 
       await persistence.updateTaskState(state.taskId, state.userId, {
@@ -1353,6 +1493,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
     })
     .addConditionalEdges('execute_step', (s) => s.nextRoute, {
       observe_result: 'observe_result',
+      request_approval: 'request_approval',
       fail_task: 'fail_task',
     })
     .addConditionalEdges('observe_result', (s) => s.nextRoute, {

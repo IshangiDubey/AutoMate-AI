@@ -155,6 +155,8 @@ export interface ToolExecutionRequest {
   timeoutMs?: number;
   signal?: AbortSignal;
   approval?: VerifiedApprovalBinding | null;
+  /** Enforces user preference requiring approval for medium-risk tools. Never weakens high-risk/destructive policy. */
+  requireApprovalForMediumRisk?: boolean;
   /** If true, returns awaiting_approval status instead of throwing when approval is needed. */
   allowApprovalPause?: boolean;
 }

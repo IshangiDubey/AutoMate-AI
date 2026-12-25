@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import { accumulateUsage, createUnavailableUsage } from '../llm/usage.js';
 import { ToolError } from '../tools/types.js';
-import type {
-  AgentCapabilities,
-  AgentExecutionContext,
-  AgentStepResult,
-  SpecialistAgent,
+import {
+  buildApprovalPauseResult,
+  type AgentCapabilities,
+  type AgentExecutionContext,
+  type AgentStepResult,
+  type SpecialistAgent,
 } from './types.js';
 
 const generatedCodeSchema = z.object({
@@ -173,9 +174,20 @@ export class CodingAgent implements SpecialistAgent {
           userScopes: context.userScopes,
           taskId: context.taskId,
           stepIndex: context.step.stepIndex,
+          executionId:
+            context.approval?.toolId === 'sandbox.execute_code' &&
+            context.approval.executionId
+              ? context.approval.executionId
+              : undefined,
           idempotencyKey,
           timeoutMs: Math.min(context.remainingDurationMs, 20_000),
           signal: context.signal,
+          approval:
+            context.approval?.toolId === 'sandbox.execute_code'
+              ? context.approval
+              : null,
+          requireApprovalForMediumRisk: context.requireApprovalForMediumRisk,
+          allowApprovalPause: context.allowApprovalPause,
         });
       } catch (err) {
         const toolErr = err instanceof ToolError ? err : null;
@@ -190,6 +202,10 @@ export class CodingAgent implements SpecialistAgent {
           usage: totalUsage,
           toolName: 'sandbox.execute_code',
         };
+      }
+
+      if (execRecord.status === 'awaiting_approval') {
+        return buildApprovalPauseResult(execRecord, totalUsage);
       }
 
       const out = (execRecord.output ?? {}) as {
@@ -359,14 +375,22 @@ export class CodingAgent implements SpecialistAgent {
         taskId: context.taskId,
         stepIndex: context.step.stepIndex,
         executionId:
-          artifactExists && context.approval?.executionId
+          context.approval?.toolId === persistToolId &&
+          context.approval.executionId
             ? context.approval.executionId
             : undefined,
         idempotencyKey: `${context.taskId}:step:${context.step.stepIndex}:attempt:${context.attempt}:persist`,
         timeoutMs: Math.min(context.remainingDurationMs, 10_000),
         signal: context.signal,
-        approval: artifactExists ? context.approval ?? null : null,
+        approval:
+          context.approval?.toolId === persistToolId ? context.approval : null,
+        requireApprovalForMediumRisk: context.requireApprovalForMediumRisk,
+        allowApprovalPause: context.allowApprovalPause,
       });
+
+      if (saveRecord.status === 'awaiting_approval') {
+        return buildApprovalPauseResult(saveRecord, totalUsage);
+      }
 
       if (saveRecord.status !== 'completed') {
         return {

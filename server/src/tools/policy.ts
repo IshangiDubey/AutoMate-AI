@@ -34,9 +34,17 @@ export function computeInputHash(input: unknown): string {
   return createHash('sha256').update(serialized).digest('hex');
 }
 
-export function doesToolRequireApproval(tool: ToolDefinition): boolean {
+export interface ApprovalPolicyOptions {
+  requireApprovalForMediumRisk?: boolean;
+}
+
+export function doesToolRequireApproval(
+  tool: ToolDefinition,
+  options?: ApprovalPolicyOptions,
+): boolean {
   return (
     tool.riskLevel === 'high' ||
+    (Boolean(options?.requireApprovalForMediumRisk) && tool.riskLevel === 'medium') ||
     tool.permissions.requiresApproval ||
     tool.permissions.destructive ||
     tool.permissions.allowExternal ||
@@ -44,12 +52,21 @@ export function doesToolRequireApproval(tool: ToolDefinition): boolean {
   );
 }
 
-export function getApprovalReason(tool: ToolDefinition): string {
+export function getApprovalReason(
+  tool: ToolDefinition,
+  options?: ApprovalPolicyOptions,
+): string {
   const reasons: string[] = [];
   if (tool.permissions.destructive) reasons.push('destructive operation');
   if (tool.permissions.allowExternal) reasons.push('external communication/access');
   if (tool.permissions.productionImpact) reasons.push('production-impacting action');
   if (tool.riskLevel === 'high') reasons.push('high-risk classification');
+  if (
+    tool.riskLevel === 'medium' &&
+    Boolean(options?.requireApprovalForMediumRisk)
+  ) {
+    reasons.push('user preference requires approval for medium-risk tools');
+  }
   if (reasons.length === 0 && tool.permissions.requiresApproval) {
     reasons.push('tool policy requires explicit approval');
   }
@@ -108,7 +125,10 @@ export function verifyToolApproval(
   executionId: string,
   nowMs: number = Date.now(),
 ): { satisfied: boolean; approvalId: string | null; reason?: string } {
-  if (!doesToolRequireApproval(tool)) {
+  const policyOptions: ApprovalPolicyOptions = {
+    requireApprovalForMediumRisk: request.requireApprovalForMediumRisk,
+  };
+  if (!doesToolRequireApproval(tool, policyOptions)) {
     return { satisfied: true, approvalId: null };
   }
 
@@ -117,7 +137,7 @@ export function verifyToolApproval(
     return {
       satisfied: false,
       approvalId: null,
-      reason: getApprovalReason(tool),
+      reason: getApprovalReason(tool, policyOptions),
     };
   }
 

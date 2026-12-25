@@ -47,7 +47,7 @@ export class ToolExecutionEngine {
   private readonly hardMaxTimeoutMs: number;
   private readonly activeControllers = new Map<
     string,
-    { userId: string; controller: AbortController }
+    { userId: string; taskId: string; controller: AbortController }
   >();
 
   constructor(options: ToolExecutionEngineOptions) {
@@ -76,6 +76,20 @@ export class ToolExecutionEngine {
     }
     entry.controller.abort(new Error('Execution cancelled by user'));
     return true;
+  }
+
+  /**
+   * Cancels all active tool executions belonging to `taskId` and owned by `userId`.
+   */
+  cancelTaskExecutions(taskId: string, userId: string): number {
+    let cancelledCount = 0;
+    for (const entry of this.activeControllers.values()) {
+      if (entry.taskId === taskId && entry.userId === userId) {
+        entry.controller.abort(new Error('Task cancelled by user'));
+        cancelledCount += 1;
+      }
+    }
+    return cancelledCount;
   }
 
   async execute(request: ToolExecutionRequest): Promise<ToolExecutionRecord> {
@@ -283,6 +297,7 @@ export class ToolExecutionEngine {
     const startedAtMs = Date.now();
     this.activeControllers.set(executionId, {
       userId: request.userId,
+      taskId: request.taskId,
       controller,
     });
 

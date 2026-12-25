@@ -2,11 +2,12 @@ import { z } from 'zod';
 import { accumulateUsage, createUnavailableUsage } from '../llm/usage.js';
 import type { SearchResultItem } from '../tools/builtin/research/searchProvider.js';
 import { ToolError } from '../tools/types.js';
-import type {
-  AgentCapabilities,
-  AgentExecutionContext,
-  AgentStepResult,
-  SpecialistAgent,
+import {
+  buildApprovalPauseResult,
+  type AgentCapabilities,
+  type AgentExecutionContext,
+  type AgentStepResult,
+  type SpecialistAgent,
 } from './types.js';
 
 const queryPlanSchema = z.object({
@@ -134,14 +135,25 @@ export class ResearchAgent implements SpecialistAgent {
           taskId: context.taskId,
           stepIndex: context.step.stepIndex,
           executionId:
-            i === 0 && context.approval?.executionId
+            i === 0 &&
+            context.approval?.toolId === 'research.web_search' &&
+            context.approval.executionId
               ? context.approval.executionId
               : undefined,
           idempotencyKey,
           timeoutMs: Math.min(context.remainingDurationMs, 15_000),
           signal: context.signal,
-          approval: context.approval ?? null,
+          approval:
+            context.approval?.toolId === 'research.web_search'
+              ? context.approval
+              : null,
+          requireApprovalForMediumRisk: context.requireApprovalForMediumRisk,
+          allowApprovalPause: context.allowApprovalPause,
         });
+
+        if (record.status === 'awaiting_approval') {
+          return buildApprovalPauseResult(record, totalUsage);
+        }
 
         if (record.status !== 'completed') {
           return {

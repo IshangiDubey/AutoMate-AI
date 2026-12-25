@@ -5,7 +5,10 @@ import type {
   StepObservation,
 } from '../orchestrator/types.js';
 import type { ToolExecutionEngine } from '../tools/executionEngine.js';
-import type { VerifiedApprovalBinding } from '../tools/types.js';
+import type {
+  ToolExecutionRecord,
+  VerifiedApprovalBinding,
+} from '../tools/types.js';
 
 export const SPECIALIST_AGENT_NAMES = [
   'Development',
@@ -40,6 +43,17 @@ export interface AgentExecutionContext {
   lastFailureDiagnosis?: string | null;
   toolExecutor?: ToolExecutionEngine;
   approval?: VerifiedApprovalBinding | null;
+  requireApprovalForMediumRisk?: boolean;
+  allowApprovalPause?: boolean;
+}
+
+export interface AgentApprovalRequest {
+  toolId: string;
+  executionId: string;
+  inputHash: string;
+  riskLevel: RiskLevel;
+  summary: string;
+  payload?: Record<string, unknown>;
 }
 
 export interface AgentStepResult {
@@ -51,6 +65,36 @@ export interface AgentStepResult {
   retryable?: boolean;
   usage?: LLMUsageMetadata;
   toolName?: string | null;
+  approvalRequest?: AgentApprovalRequest;
+}
+
+export function buildApprovalPauseResult(
+  record: ToolExecutionRecord,
+  usage?: LLMUsageMetadata,
+): AgentStepResult {
+  const summary =
+    record.error ?? `Approval required for tool "${record.toolId}".`;
+  return {
+    success: false,
+    outputSummary: summary,
+    error: summary,
+    errorCode: 'TOOL_APPROVAL_REQUIRED',
+    retryable: false,
+    usage,
+    toolName: record.toolId,
+    approvalRequest: {
+      toolId: record.toolId,
+      executionId: record.executionId,
+      inputHash: record.inputHash,
+      riskLevel: record.riskLevel,
+      summary,
+      payload: {
+        sanitizedInput: record.sanitizedInput,
+        inputHash: record.inputHash,
+        executionId: record.executionId,
+      },
+    },
+  };
 }
 
 /**

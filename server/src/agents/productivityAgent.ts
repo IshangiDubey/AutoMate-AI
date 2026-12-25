@@ -6,11 +6,12 @@ import {
   PRODUCTIVITY_STATUSES,
 } from '../models/index.js';
 import { ToolError } from '../tools/types.js';
-import type {
-  AgentCapabilities,
-  AgentExecutionContext,
-  AgentStepResult,
-  SpecialistAgent,
+import {
+  buildApprovalPauseResult,
+  type AgentCapabilities,
+  type AgentExecutionContext,
+  type AgentStepResult,
+  type SpecialistAgent,
 } from './types.js';
 
 const productivityActionPlanSchema = z.discriminatedUnion('action', [
@@ -163,10 +164,6 @@ export class ProductivityAgent implements SpecialistAgent {
     const { action: _action, ...toolInput } = plannedAction;
     void _action;
 
-    const isDestructive =
-      plannedAction.action === 'delete_item' ||
-      plannedAction.action === 'bulk_delete_items';
-
     // 2. Execute strictly via ToolExecutionEngine (enforces Zod, scopes, ownership, approval)
     try {
       const record = await context.toolExecutor.execute({
@@ -178,14 +175,20 @@ export class ProductivityAgent implements SpecialistAgent {
         taskId: context.taskId,
         stepIndex: context.step.stepIndex,
         executionId:
-          isDestructive && context.approval?.executionId
+          context.approval?.toolId === toolId && context.approval.executionId
             ? context.approval.executionId
             : undefined,
         idempotencyKey: `${context.taskId}:step:${context.step.stepIndex}:attempt:${context.attempt}:${toolId}`,
         timeoutMs: Math.min(context.remainingDurationMs, 10_000),
         signal: context.signal,
-        approval: isDestructive ? context.approval ?? null : null,
+        approval: context.approval?.toolId === toolId ? context.approval : null,
+        requireApprovalForMediumRisk: context.requireApprovalForMediumRisk,
+        allowApprovalPause: context.allowApprovalPause,
       });
+
+      if (record.status === 'awaiting_approval') {
+        return buildApprovalPauseResult(record, totalUsage);
+      }
 
       if (record.status !== 'completed') {
         return {

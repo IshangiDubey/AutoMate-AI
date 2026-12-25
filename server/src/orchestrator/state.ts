@@ -1,4 +1,5 @@
 import { Annotation } from '@langchain/langgraph';
+import type { AgentApprovalRequest } from '../agents/types.js';
 import type { AgentType, TaskStatus } from '../models/index.js';
 import type {
   ApprovalDecision,
@@ -21,6 +22,7 @@ export const OrchestratorStateAnnotation = Annotation.Root({
   userId: Annotation<string>,
   userRole: Annotation<'user' | 'admin'>,
   userScopes: Annotation<string[]>,
+  requireApprovalForMediumRisk: Annotation<boolean>,
   conversationId: Annotation<string>,
   objective: Annotation<string>,
   preferredAgent: Annotation<AgentType>,
@@ -35,6 +37,7 @@ export const OrchestratorStateAnnotation = Annotation.Root({
   stepAttempts: Annotation<Record<string, number>>,
   observations: Annotation<StepObservation[]>,
   pendingApproval: Annotation<PendingApproval | null>,
+  pendingApprovalRequest: Annotation<AgentApprovalRequest | null>,
   approvalDecisions: Annotation<ApprovalDecision[]>,
   lastFailureDiagnosis: Annotation<string | null>,
   lastError: Annotation<string | null>,
