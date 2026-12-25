@@ -19,6 +19,8 @@ import type {
 export const OrchestratorStateAnnotation = Annotation.Root({
   taskId: Annotation<string>,
   userId: Annotation<string>,
+  userRole: Annotation<'user' | 'admin'>,
+  userScopes: Annotation<string[]>,
   conversationId: Annotation<string>,
   objective: Annotation<string>,
   preferredAgent: Annotation<AgentType>,

@@ -5,6 +5,7 @@ export interface AuthUser {
   email: string;
   name: string;
   role: 'user' | 'admin';
+  scopes: string[];
 }
 
 declare global {

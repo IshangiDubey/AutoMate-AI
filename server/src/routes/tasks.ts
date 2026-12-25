@@ -40,6 +40,8 @@ router.post(
 
     const { task, conversationId } = await orchestrator.startTask({
       userId: req.user!.id,
+      userRole: req.user!.role,
+      userScopes: req.user!.scopes,
       conversationId: body.conversationId,
       objective: body.objective,
       preferredAgent: body.preferredAgent,

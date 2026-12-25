@@ -73,7 +73,19 @@ export function checkToolPermissions(
     );
   }
 
-  if (tool.permissions.scopes.length > 0 && request.userScopes) {
+  if (tool.permissions.scopes.length > 0) {
+    // Fail closed: missing or non-array scopes must never silently bypass checks.
+    if (!Array.isArray(request.userScopes)) {
+      throw new ToolError(
+        `Missing required permission scopes for tool "${tool.id}".`,
+        {
+          code: 'TOOL_PERMISSION_DENIED',
+          statusCode: 403,
+          retryable: false,
+        },
+      );
+    }
+
     const scopeSet = new Set(request.userScopes);
     const missing = tool.permissions.scopes.filter((s) => !scopeSet.has(s));
     if (missing.length > 0) {

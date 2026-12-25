@@ -140,8 +140,19 @@ describe('ToolExecutionEngine (Mocked Unit Tests)', () => {
     expect(events.events.every((e) => e.userId === USER_A)).toBe(true);
   });
 
-  it('enforces role and scope permissions', async () => {
+  it('enforces role and fail-closed scope permissions (missing, empty, insufficient, authorized)', async () => {
     const registry = new ToolRegistry();
+    const adminToolSpy = vi.fn(async () => ({
+      success: true,
+      outputSummary: 'Rotated',
+      exitCode: 0,
+    }));
+    const scopedUserToolSpy = vi.fn(async () => ({
+      success: true,
+      outputSummary: 'Executed scoped tool',
+      exitCode: 0,
+    }));
+
     registry.register({
       id: 'admin.rotate_keys',
       name: 'Rotate Keys',
@@ -158,7 +169,26 @@ describe('ToolExecutionEngine (Mocked Unit Tests)', () => {
         productionImpact: true,
       },
       timeoutMs: 5000,
-      execute: async () => ({ success: true, outputSummary: 'ok' }),
+      execute: adminToolSpy,
+    });
+
+    registry.register({
+      id: 'scoped.run',
+      name: 'Scoped Tool',
+      description: 'Requires sandbox:execute scope.',
+      inputSchema: z.object({}),
+      riskLevel: 'low',
+      permissions: {
+        allowedRoles: ['user', 'admin'],
+        scopes: ['sandbox:execute'],
+        requiresApproval: false,
+        requiresSandbox: false,
+        allowExternal: false,
+        destructive: false,
+        productionImpact: false,
+      },
+      timeoutMs: 5000,
+      execute: scopedUserToolSpy,
     });
 
     const engine = new ToolExecutionEngine({
@@ -166,10 +196,24 @@ describe('ToolExecutionEngine (Mocked Unit Tests)', () => {
       persistence: createMemoryToolPersistence(),
     });
 
+    // Role mismatch rejected
     await expect(
       engine.execute({
         toolId: 'admin.rotate_keys',
         input: { service: 'api' },
+        userId: USER_A,
+        userRole: 'user',
+        userScopes: ['security:write'],
+        taskId: TASK_1,
+        stepIndex: 0,
+      }),
+    ).rejects.toMatchObject({ toolCode: 'TOOL_PERMISSION_DENIED' });
+
+    // Missing scopes MUST fail closed (never silently bypass!)
+    await expect(
+      engine.execute({
+        toolId: 'scoped.run',
+        input: {},
         userId: USER_A,
         userRole: 'user',
         taskId: TASK_1,
@@ -177,6 +221,20 @@ describe('ToolExecutionEngine (Mocked Unit Tests)', () => {
       }),
     ).rejects.toMatchObject({ toolCode: 'TOOL_PERMISSION_DENIED' });
 
+    // Empty scopes array MUST fail closed
+    await expect(
+      engine.execute({
+        toolId: 'scoped.run',
+        input: {},
+        userId: USER_A,
+        userRole: 'user',
+        userScopes: [],
+        taskId: TASK_1,
+        stepIndex: 0,
+      }),
+    ).rejects.toMatchObject({ toolCode: 'TOOL_PERMISSION_DENIED' });
+
+    // Insufficient scopes rejected
     await expect(
       engine.execute({
         toolId: 'admin.rotate_keys',
@@ -185,6 +243,33 @@ describe('ToolExecutionEngine (Mocked Unit Tests)', () => {
         userRole: 'admin',
         userScopes: ['security:read'],
         taskId: TASK_1,
+        stepIndex: 0,
+      }),
+    ).rejects.toMatchObject({ toolCode: 'TOOL_PERMISSION_DENIED' });
+
+    // Authorized scope succeeds
+    const ok = await engine.execute({
+      toolId: 'scoped.run',
+      input: {},
+      userId: USER_A,
+      userRole: 'user',
+      userScopes: ['sandbox:execute'],
+      taskId: TASK_1,
+      stepIndex: 0,
+    });
+    expect(ok.status).toBe('completed');
+    expect(scopedUserToolSpy).toHaveBeenCalledTimes(1);
+    expect(adminToolSpy).not.toHaveBeenCalled();
+
+    // Another user without the scope cannot borrow USER_A's permission
+    await expect(
+      engine.execute({
+        toolId: 'scoped.run',
+        input: {},
+        userId: USER_B,
+        userRole: 'user',
+        userScopes: ['tools:read'],
+        taskId: TASK_2,
         stepIndex: 0,
       }),
     ).rejects.toMatchObject({ toolCode: 'TOOL_PERMISSION_DENIED' });

@@ -1,6 +1,10 @@
 import bcrypt from 'bcryptjs';
 import { Router } from 'express';
 import { z } from 'zod';
+import {
+  DEFAULT_USER_SCOPES,
+  resolveEffectiveUserScopes,
+} from '../auth/permissions.js';
 import { env } from '../config/env.js';
 import { requireAuth } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
@@ -38,6 +42,7 @@ function formatUserResponse(user: {
   name: string;
   email: string;
   role?: string;
+  scopes?: string[];
   preferences?: unknown;
   createdAt?: Date;
 }): {
@@ -45,14 +50,17 @@ function formatUserResponse(user: {
   name: string;
   email: string;
   role: 'user' | 'admin';
+  scopes: string[];
   preferences: unknown;
   createdAt?: Date;
 } {
+  const role: 'user' | 'admin' = user.role === 'admin' ? 'admin' : 'user';
   return {
     id: String(user._id),
     name: user.name,
     email: user.email,
-    role: user.role === 'admin' ? 'admin' : 'user',
+    role,
+    scopes: resolveEffectiveUserScopes(role, user.scopes),
     preferences: user.preferences ?? {
       defaultAgent: 'Auto',
       requireApprovalForMediumRisk: false,
@@ -82,6 +90,7 @@ router.post(
       email,
       passwordHash,
       role: 'user',
+      scopes: [...DEFAULT_USER_SCOPES.user],
     });
 
     const user = formatUserResponse(createdUser);
@@ -90,6 +99,7 @@ router.post(
       email: user.email,
       name: user.name,
       role: user.role,
+      scopes: user.scopes,
     });
 
     res.cookie(env.AUTH_COOKIE_NAME, token, getAuthCookieOptions());
@@ -128,6 +138,7 @@ router.post(
       email: user.email,
       name: user.name,
       role: user.role,
+      scopes: user.scopes,
     });
 
     res.cookie(env.AUTH_COOKIE_NAME, token, getAuthCookieOptions());

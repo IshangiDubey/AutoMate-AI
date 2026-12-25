@@ -112,6 +112,7 @@ describe('Authenticated Socket.IO Server & Task Ownership', () => {
       email: 'owner@example.com',
       name: 'Owner User',
       role: 'user',
+      scopes: ['tools:read', 'sandbox:execute'],
     });
 
     otherUserToken = signAccessToken({
@@ -119,6 +120,7 @@ describe('Authenticated Socket.IO Server & Task Ownership', () => {
       email: 'other@example.com',
       name: 'Other User',
       role: 'user',
+      scopes: ['tools:read'],
     });
   });
 

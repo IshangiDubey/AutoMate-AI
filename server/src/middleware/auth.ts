@@ -33,6 +33,7 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction) {
       email: payload.email,
       name: payload.name,
       role: payload.role,
+      scopes: payload.scopes,
     };
     next();
   } catch {

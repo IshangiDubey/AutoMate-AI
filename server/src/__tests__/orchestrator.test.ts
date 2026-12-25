@@ -143,6 +143,8 @@ function baseInitialState(overrides?: Record<string, unknown>) {
   return {
     taskId: '507f1f77bcf86cd7994390aa',
     userId: '507f1f77bcf86cd799439011',
+    userRole: 'user' as const,
+    userScopes: ['tools:read', 'sandbox:execute'],
     conversationId: '507f1f77bcf86cd7994390cc',
     objective: 'Research TypeScript 6 features and summarize findings',
     preferredAgent: 'Auto' as const,
@@ -816,5 +818,83 @@ describe('LangGraph.js Orchestrator State Graph', () => {
     expect(finalState.status).toBe('completed');
     expect(toolExecuteSpy).toHaveBeenCalledTimes(2);
     expect(finalState.finalAnswer).toBe('Computed result 42.');
+  });
+
+  it('denies scope-protected tool execution inside LangGraph when user lacks required scope', async () => {
+    const toolExecuteSpy = vi.fn();
+    const toolRegistry = new ToolRegistry();
+    toolRegistry.register({
+      id: 'restricted.secret_tool',
+      name: 'Restricted Tool',
+      description: 'Requires security:write scope.',
+      inputSchema: z.object({ description: z.string(), title: z.string() }),
+      riskLevel: 'low',
+      permissions: {
+        allowedRoles: ['user', 'admin'],
+        scopes: ['security:write'],
+        requiresApproval: false,
+        requiresSandbox: false,
+        allowExternal: false,
+        destructive: false,
+        productionImpact: false,
+      },
+      timeoutMs: 5000,
+      execute: toolExecuteSpy,
+    });
+
+    const toolEngine = new ToolExecutionEngine({
+      registry: toolRegistry,
+      persistence: {
+        findByIdempotencyKey: async () => null,
+        findByExecutionId: async () => null,
+        save: async (rec) => rec,
+      },
+    });
+
+    const llm = createFakeLLMProvider((schemaName) => {
+      if (schemaName === 'IntentDetectionResult') {
+        return {
+          intent: 'run_restricted',
+          primaryAgent: 'Development',
+          selectedAgents: ['Development'],
+          confidence: 0.9,
+          reasoning: 'Test scope denial.',
+          riskFlags: [],
+        };
+      }
+      return {
+        summary: 'Attempt restricted tool',
+        steps: [
+          {
+            title: 'Run restricted action',
+            description: 'Attempt to invoke restricted tool',
+            agent: 'Development',
+            toolName: 'restricted.secret_tool',
+            requiresApproval: false,
+            riskLevel: 'low',
+            acceptanceCriteria: 'Must be denied',
+          },
+        ],
+      };
+    });
+
+    const graph = buildOrchestratorGraph({
+      llmProvider: llm,
+      agentRegistry: new AgentRegistry(),
+      toolRegistry,
+      toolExecutionEngine: toolEngine,
+      persistence: createMemoryPersistence(),
+      eventSink: createSpyEventSink(),
+      checkpointer: new MemorySaver(),
+    });
+
+    const finalState = await graph.invoke(
+      baseInitialState({ userScopes: ['tools:read'] }),
+      { configurable: { thread_id: 'task-scope-denied-1' } },
+    );
+
+    expect(finalState.status).toBe('failed');
+    expect(finalState.error).toContain('Missing required permission scope');
+    expect(toolExecuteSpy).not.toHaveBeenCalled();
   });
 });

@@ -89,6 +89,7 @@ export class ToolExecutionEngine {
       );
       if (
         existing &&
+        existing.startedAt !== null &&
         (existing.status === 'completed' ||
           existing.status === 'failed' ||
           existing.status === 'cancelled' ||
@@ -106,9 +107,11 @@ export class ToolExecutionEngine {
     const tool = this.registry.getOrThrow(request.toolId);
 
     // 2. Initial pending -> validating state
+    // Do not claim idempotencyKey until execution actually begins so pre-execution
+    // validation, permission, or approval denials do not poison future valid attempts.
     let record: ToolExecutionRecord = {
       executionId,
-      idempotencyKey: request.idempotencyKey ?? null,
+      idempotencyKey: null,
       userId: request.userId,
       taskId: request.taskId,
       stepIndex: request.stepIndex,
@@ -285,6 +288,7 @@ export class ToolExecutionEngine {
 
     record = {
       ...record,
+      idempotencyKey: request.idempotencyKey ?? null,
       status: 'executing',
       approvalId: approvalCheck.approvalId,
       error: null,

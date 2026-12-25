@@ -3,6 +3,7 @@ import {
   createDefaultAgentRegistry,
   type AgentRegistry,
 } from '../agents/registry.js';
+import { DEFAULT_USER_SCOPES } from '../auth/permissions.js';
 import { env } from '../config/env.js';
 import { getLLMProvider, type LLMProvider } from '../llm/index.js';
 import {
@@ -37,6 +38,8 @@ import type {
 
 export interface StartTaskInput {
   userId: string;
+  userRole?: 'user' | 'admin';
+  userScopes?: string[];
   conversationId?: string;
   objective: string;
   preferredAgent?: AgentType;
@@ -190,6 +193,11 @@ export class OrchestratorService {
     // receive an immediate honest error if LLM_PROVIDER is unsupported.
     const graph = this.getCompiledGraph();
 
+    const userRole: 'user' | 'admin' = input.userRole ?? 'user';
+    const userScopes: string[] = Array.isArray(input.userScopes)
+      ? [...input.userScopes]
+      : [...DEFAULT_USER_SCOPES[userRole]];
+
     this.activeTaskIds.add(taskId);
 
     void graph
@@ -197,6 +205,8 @@ export class OrchestratorService {
         {
           taskId,
           userId: input.userId,
+          userRole,
+          userScopes,
           conversationId,
           objective: input.objective,
           preferredAgent,

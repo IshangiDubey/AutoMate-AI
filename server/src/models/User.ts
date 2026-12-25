@@ -1,4 +1,5 @@
 import mongoose, { Schema, type InferSchemaType } from 'mongoose';
+import { DEFAULT_USER_SCOPES } from '../auth/permissions.js';
 
 const userSchema = new Schema(
   {
@@ -27,6 +28,10 @@ const userSchema = new Schema(
       enum: ['user', 'admin'],
       default: 'user',
     },
+    scopes: {
+      type: [String],
+      default: () => [...DEFAULT_USER_SCOPES.user],
+    },
     preferences: {
       defaultAgent: {
         type: String,
@@ -35,6 +40,7 @@ const userSchema = new Schema(
           'Development',
           'Research',
           'Documents',
+          'DataAnalysis',
           'Productivity',
           'Finance',
         ],

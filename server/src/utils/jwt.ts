@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import jwt, { type SignOptions } from 'jsonwebtoken';
 import type { CookieOptions } from 'express';
 import { env } from '../config/env.js';
+import { normalizeScopes, resolveEffectiveUserScopes } from '../auth/permissions.js';
 import { logger } from './logger.js';
 
 export interface TokenPayload {
@@ -9,6 +10,7 @@ export interface TokenPayload {
   email: string;
   name: string;
   role: 'user' | 'admin';
+  scopes: string[];
 }
 
 let cachedDevSecret: string | null = null;
@@ -44,11 +46,18 @@ export function verifyAccessToken(token: string): TokenPayload {
     throw new Error('Invalid token payload');
   }
 
+  const role: 'user' | 'admin' = decoded.role === 'admin' ? 'admin' : 'user';
+  const tokenScopes = normalizeScopes(decoded.scopes);
+
   return {
     sub: String(decoded.sub),
     email: String(decoded.email),
     name: String(decoded.name),
-    role: decoded.role === 'admin' ? 'admin' : 'user',
+    role,
+    scopes:
+      tokenScopes !== undefined
+        ? tokenScopes
+        : resolveEffectiveUserScopes(role),
   };
 }
 

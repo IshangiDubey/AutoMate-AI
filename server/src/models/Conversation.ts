@@ -5,6 +5,7 @@ export const AGENT_TYPES = [
   'Development',
   'Research',
   'Documents',
+  'DataAnalysis',
   'Productivity',
   'Finance',
 ] as const;
