@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { accumulateUsage, createUnavailableUsage } from '../llm/usage.js';
 import type { DatasetFormat } from '../models/index.js';
+import { DEFAULT_MAX_INPUT_FILE_BYTES } from '../tools/sandbox/dockerRunner.js';
 import { PYTHON_DATA_ANALYSIS_SCRIPT } from '../tools/builtin/data/pythonAnalysisScript.js';
 import { ToolError } from '../tools/types.js';
 import {
@@ -188,20 +189,22 @@ export class DataAnalysisAgent implements SpecialistAgent {
       };
     }
 
-    // 2. Execute deterministic Python analysis in isolated Docker sandbox via stdin
-    const stdinPayload = JSON.stringify({
+    // 2. Execute deterministic Python analysis in isolated Docker sandbox
+    // using a read-only ephemeral input file (`/sandbox/input.json`) so datasets
+    // larger than 64 KB are handled securely without stdin truncation.
+    const serializedPayload = JSON.stringify({
       format: datasetPayload.format,
       columns: datasetPayload.columns,
       rows: datasetPayload.rows,
       lines: datasetPayload.lines,
     });
 
-    if (Buffer.byteLength(stdinPayload, 'utf8') > 65_536) {
+    const payloadBytes = Buffer.byteLength(serializedPayload, 'utf8');
+    if (payloadBytes > DEFAULT_MAX_INPUT_FILE_BYTES) {
       return {
         success: false,
-        outputSummary: 'Parsed dataset exceeds sandbox stdin payload limit (64 KB).',
-        error:
-          'Serialized dataset payload exceeds the 65,536-byte sandbox stdin limit. Provide a smaller sample or aggregate before analysis.',
+        outputSummary: `Serialized dataset exceeds sandbox input file limit (${payloadBytes} > ${DEFAULT_MAX_INPUT_FILE_BYTES} bytes).`,
+        error: `Serialized dataset payload (${payloadBytes} bytes) exceeds the ${DEFAULT_MAX_INPUT_FILE_BYTES}-byte sandbox input file limit.`,
         errorCode: 'TOOL_INPUT_INVALID',
         retryable: false,
         toolName: 'sandbox.execute_code',
@@ -217,7 +220,7 @@ export class DataAnalysisAgent implements SpecialistAgent {
         input: {
           language: 'python',
           code: PYTHON_DATA_ANALYSIS_SCRIPT,
-          stdin: stdinPayload,
+          inputFileContent: serializedPayload,
         },
         userId: context.userId,
         userRole: context.userRole,

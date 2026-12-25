@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { requireAuth, requireScope } from '../middleware/auth.js';
@@ -26,6 +26,12 @@ const uploadDatasetSchema = z.object({
 
 router.use(requireDatabase, requireAuth);
 
+// Route-scoped JSON body limit allowing up to MAX_DATASET_BYTES (plus JSON-escaping overhead)
+// ONLY after authentication and `data:write` authorization succeed.
+const datasetUploadJsonParser = express.json({
+  limit: Math.ceil(env.MAX_DATASET_BYTES * 1.25) + 65_536,
+});
+
 router.get('/', requireScope('data:read'), async (req, res) => {
   const datasets = await datasetRepository.listByUser(req.user!.id);
   res.status(200).json({
@@ -37,6 +43,7 @@ router.get('/', requireScope('data:read'), async (req, res) => {
 router.post(
   '/',
   requireScope('data:write'),
+  datasetUploadJsonParser,
   validateRequest({ body: uploadDatasetSchema }),
   async (req, res) => {
     const body = res.locals.validated!.body as z.infer<typeof uploadDatasetSchema>;

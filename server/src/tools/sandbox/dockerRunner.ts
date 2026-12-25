@@ -16,10 +16,19 @@ import {
   getScriptFileName,
 } from './dockerArgs.js';
 
+export const SANDBOX_INPUT_FILENAME = 'input.json';
+export const DEFAULT_MAX_INPUT_FILE_BYTES = 10 * 1024 * 1024; // 10 MB hard ceiling
+
 export interface SandboxExecutionInput {
   language: SandboxLanguage;
   code: string;
   stdin?: string;
+  /**
+   * Optional UTF-8 payload written to a dedicated read-only temp file
+   * (`/sandbox/input.json`) inside the ephemeral `:ro` mount. Never accepts
+   * user-supplied host or container paths.
+   */
+  inputFileContent?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
   userId?: string;
@@ -55,6 +64,7 @@ export interface DockerSandboxRunnerOptions {
   config?: SandboxConfig;
   getEventSink?: () => ToolEventSink | null;
   spawner?: SandboxProcessSpawner;
+  maxInputFileBytes?: number;
 }
 
 function defaultSpawner(command: string, args: string[]): ChildProcess {
@@ -94,11 +104,18 @@ export class DockerSandboxRunner {
   private readonly config: SandboxConfig;
   private readonly getEventSink?: () => ToolEventSink | null;
   private readonly spawner: SandboxProcessSpawner;
+  private readonly maxInputFileBytes: number;
 
   constructor(options: DockerSandboxRunnerOptions = {}) {
     this.config = options.config ?? getSandboxConfigFromEnv();
     this.getEventSink = options.getEventSink;
     this.spawner = options.spawner ?? defaultSpawner;
+    this.maxInputFileBytes =
+      options.maxInputFileBytes ?? DEFAULT_MAX_INPUT_FILE_BYTES;
+  }
+
+  getMaxInputFileBytes(): number {
+    return this.maxInputFileBytes;
   }
 
   getConfig(): SandboxConfig {
@@ -235,6 +252,36 @@ export class DockerSandboxRunner {
       );
     }
 
+    if (input.inputFileContent !== undefined) {
+      const payloadBytes = Buffer.byteLength(input.inputFileContent, 'utf8');
+      if (payloadBytes > this.maxInputFileBytes) {
+        throw new ToolError(
+          `Sandbox input file (${payloadBytes} bytes) exceeds maximum allowed (${this.maxInputFileBytes} bytes).`,
+          {
+            code: 'TOOL_INPUT_INVALID',
+            statusCode: 400,
+            retryable: false,
+          },
+        );
+      }
+    }
+
+    if (input.signal?.aborted) {
+      return {
+        containerName: `automate-sbx-${randomUUID().slice(0, 12)}`,
+        image: getImageForLanguage(input.language, this.config),
+        language: input.language,
+        stdout: '',
+        stderr: '',
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        exitCode: null,
+        timedOut: false,
+        cancelled: true,
+        durationMs: 0,
+      };
+    }
+
     const containerName = `automate-sbx-${randomUUID().slice(0, 12)}`;
     const image = getImageForLanguage(input.language, this.config);
     const scriptFileName = getScriptFileName(input.language);
@@ -257,10 +304,27 @@ export class DockerSandboxRunner {
         // Windows chmod is limited; Docker mounts directory read-only (:ro)
       });
       const scriptPath = join(tempDir, scriptFileName);
-      await writeFile(scriptPath, input.code, { encoding: 'utf8', mode: 0o444 });
+      // flag: 'wx' refuses to overwrite or follow any pre-existing symlink/file
+      await writeFile(scriptPath, input.code, {
+        encoding: 'utf8',
+        mode: 0o444,
+        flag: 'wx',
+      });
       await chmod(scriptPath, 0o444).catch(() => {
         // Windows chmod is limited; Docker mounts directory read-only (:ro)
       });
+
+      if (input.inputFileContent !== undefined) {
+        const inputPath = join(tempDir, SANDBOX_INPUT_FILENAME);
+        await writeFile(inputPath, input.inputFileContent, {
+          encoding: 'utf8',
+          mode: 0o444,
+          flag: 'wx',
+        });
+        await chmod(inputPath, 0o444).catch(() => {
+          // Windows chmod is limited; Docker mounts directory read-only (:ro)
+        });
+      }
 
       const args = buildDockerRunArgs({
         containerName,

@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import type { DockerSandboxRunner } from '../sandbox/dockerRunner.js';
+import {
+  DEFAULT_MAX_INPUT_FILE_BYTES,
+  type DockerSandboxRunner,
+} from '../sandbox/dockerRunner.js';
 import type { ToolDefinition } from '../types.js';
 
 export const sandboxCodeInputSchema = z.object({
@@ -9,6 +12,15 @@ export const sandboxCodeInputSchema = z.object({
     .min(1, 'Code must not be empty')
     .max(100_000, 'Code must not exceed 100,000 characters'),
   stdin: z.string().max(65_536).optional(),
+  /**
+   * Optional bounded UTF-8 payload mounted strictly read-only at `/sandbox/input.json`.
+   * Callers cannot specify host or container paths.
+   */
+  inputFileContent: z
+    .string()
+    .min(1)
+    .max(DEFAULT_MAX_INPUT_FILE_BYTES)
+    .optional(),
   timeoutMs: z.number().int().min(500).max(60_000).optional(),
 });
 
@@ -39,6 +51,7 @@ export function createSandboxCodeTool(
         language: input.language,
         code: input.code,
         stdin: input.stdin,
+        inputFileContent: input.inputFileContent,
         timeoutMs: Math.min(context.timeoutMs, input.timeoutMs ?? context.timeoutMs),
         signal: context.signal,
         userId: context.userId,

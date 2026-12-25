@@ -22,6 +22,17 @@ function isMalformedJsonError(err: unknown): err is SyntaxError & { status: numb
   );
 }
 
+function isPayloadTooLargeError(
+  err: unknown,
+): err is Error & { status?: number; type?: string } {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    (('type' in err && (err as { type?: unknown }).type === 'entity.too.large') ||
+      ('status' in err && (err as { status?: unknown }).status === 413))
+  );
+}
+
 export function errorHandler(
   err: unknown,
   req: Request,
@@ -29,6 +40,18 @@ export function errorHandler(
   _next: NextFunction,
 ) {
   const requestId = req.requestId;
+
+  if (isPayloadTooLargeError(err)) {
+    res.status(413).json({
+      success: false,
+      error: {
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'Request payload exceeds the maximum allowed size for this endpoint.',
+        requestId,
+      },
+    });
+    return;
+  }
 
   if (isMalformedJsonError(err)) {
     res.status(400).json({

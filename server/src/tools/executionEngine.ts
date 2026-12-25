@@ -34,7 +34,13 @@ function sanitizeForAudit(value: unknown): unknown {
   }
   const result: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    result[k] = SECRET_KEY_PATTERN.test(k) ? '[REDACTED]' : sanitizeForAudit(v);
+    if (SECRET_KEY_PATTERN.test(k)) {
+      result[k] = '[REDACTED]';
+    } else if (k === 'inputFileContent' && typeof v === 'string') {
+      result[k] = `[FILE_CONTENT: ${Buffer.byteLength(v, 'utf8')} bytes]`;
+    } else {
+      result[k] = sanitizeForAudit(v);
+    }
   }
   return result;
 }

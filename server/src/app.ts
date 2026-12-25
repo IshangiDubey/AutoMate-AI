@@ -61,7 +61,19 @@ export function createApp() {
   );
 
   app.use(cookieParser());
-  app.use(express.json({ limit: env.JSON_BODY_LIMIT }));
+  // Keep global JSON limit restrictive for all routes.
+  // POST /api/datasets mounts its own route-scoped parser AFTER auth + data:write scope checks.
+  const defaultJsonParser = express.json({ limit: env.JSON_BODY_LIMIT });
+  app.use((req, res, next) => {
+    if (
+      req.method === 'POST' &&
+      (req.path === '/api/datasets' || req.path === '/api/datasets/')
+    ) {
+      next();
+      return;
+    }
+    defaultJsonParser(req, res, next);
+  });
   app.use(express.urlencoded({ extended: false, limit: env.JSON_BODY_LIMIT }));
 
   app.use('/api', apiRateLimiter);

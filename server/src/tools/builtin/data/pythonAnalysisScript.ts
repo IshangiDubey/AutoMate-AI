@@ -2,17 +2,25 @@
  * Pure Python stdlib statistical analysis script executed strictly inside the
  * isolated Docker sandbox (`python:3.12-alpine`, `--network none`, non-root).
  *
- * Reads JSON dataset payload from stdin so untrusted dataset values are NEVER
- * interpolated into executable Python source code.
+ * Reads JSON dataset payload from the controlled read-only mount
+ * `/sandbox/input.json` when present (supporting multi-megabyte datasets without
+ * the 64 KB stdin cap), falling back to stdin for small/direct invocations.
+ * Untrusted dataset values are NEVER interpolated into executable Python code.
  */
 export const PYTHON_DATA_ANALYSIS_SCRIPT = `
 import json
 import math
+import os
 import re
 import sys
 from collections import Counter
 
-payload = json.loads(sys.stdin.read())
+_INPUT_FILE = "/sandbox/input.json"
+if os.path.isfile(_INPUT_FILE) and not os.path.islink(_INPUT_FILE):
+    with open(_INPUT_FILE, "r", encoding="utf-8") as _f:
+        payload = json.load(_f)
+else:
+    payload = json.loads(sys.stdin.read())
 fmt = payload.get("format", "csv")
 columns = payload.get("columns", [])
 rows = payload.get("rows", [])

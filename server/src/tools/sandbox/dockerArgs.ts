@@ -71,6 +71,14 @@ export function buildDockerRunArgs(input: DockerRunArgsInput): string[] {
   }
 
   const image = getImageForLanguage(input.language, input.config);
+  const expectedScriptFileName = getScriptFileName(input.language);
+  if (input.scriptFileName !== expectedScriptFileName) {
+    throw new ToolError('Invalid sandbox script filename.', {
+      code: 'SANDBOX_POLICY_VIOLATION',
+      statusCode: 500,
+      retryable: false,
+    });
+  }
   const runtimeCommand = getRuntimeCommand(input.language, input.scriptFileName);
 
   // Never allow Docker socket path anywhere in mounts
