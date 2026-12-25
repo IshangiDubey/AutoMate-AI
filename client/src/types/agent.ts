@@ -143,6 +143,16 @@ export interface SandboxTerminatedEvent extends BaseTaskEvent {
   durationMs: number;
 }
 
+export interface ReminderDueEvent {
+  itemId: string;
+  title: string;
+  description: string;
+  priority: string;
+  dueAt: string;
+  timezone: string | null;
+  emittedAt: string;
+}
+
 export interface TaskSubscriptionAck {
   ok: boolean;
   taskId?: string;
@@ -167,6 +177,7 @@ export interface ServerToClientEvents {
   'tool:execution_cancelled': (payload: ToolExecutionCancelledEvent) => void;
   'sandbox:started': (payload: SandboxStartedEvent) => void;
   'sandbox:terminated': (payload: SandboxTerminatedEvent) => void;
+  'productivity:reminder_due': (payload: ReminderDueEvent) => void;
 }
 
 export interface ClientToServerEvents {

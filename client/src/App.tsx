@@ -115,6 +115,7 @@ function App() {
           user={user}
           onNavigate={handleNavigate}
           onLogout={handleLogout}
+          onUserUpdated={setUser}
         />
       )}
     </>

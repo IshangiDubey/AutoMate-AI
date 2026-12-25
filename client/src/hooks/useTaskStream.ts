@@ -120,7 +120,10 @@ export function useTaskStream(options: UseTaskStreamOptions) {
       const handler = (
         payload: Parameters<ServerToClientEvents[typeof eventName]>[0],
       ) => {
-        if (!taskId || payload.taskId === taskId) {
+        if (
+          !taskId ||
+          ('taskId' in payload && payload.taskId === taskId)
+        ) {
           onEventRef.current?.(eventName, payload);
         }
       };

@@ -1,14 +1,18 @@
 import { apiFetch } from './api';
 
+export interface UserPreferences {
+  defaultAgent: string;
+  requireApprovalForMediumRisk: boolean;
+  defaultCurrency?: string;
+}
+
 export interface AuthUser {
   id: string;
   name: string;
   email: string;
   role: 'user' | 'admin';
-  preferences?: {
-    defaultAgent: string;
-    requireApprovalForMediumRisk: boolean;
-  };
+  scopes?: string[];
+  preferences?: UserPreferences;
   createdAt?: string;
 }
 
@@ -48,5 +52,15 @@ export async function logoutUser(): Promise<void> {
 
 export async function getCurrentUser(): Promise<AuthUser> {
   const data = await apiFetch<AuthResponse>('/auth/me');
+  return data.user;
+}
+
+export async function updateUserPreferences(
+  input: Partial<UserPreferences>,
+): Promise<AuthUser> {
+  const data = await apiFetch<AuthResponse>('/auth/preferences', {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
   return data.user;
 }
