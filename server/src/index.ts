@@ -12,12 +12,16 @@ import {
   setTaskEventEmitter,
 } from './realtime/emitterRegistry.js';
 import { createSocketServer } from './realtime/socket.js';
+import { ReminderScheduler } from './services/reminderScheduler.js';
 import { logger } from './utils/logger.js';
 
 const app = createApp();
 const server = createServer(app);
 const { io, emitter } = createSocketServer(server);
 setTaskEventEmitter(emitter);
+const reminderScheduler = new ReminderScheduler({
+  getEventSink: () => emitter,
+});
 
 let isShuttingDown = false;
 
@@ -36,6 +40,11 @@ function shutdown(signal: string, exitCode = 0) {
   clearTaskEventEmitter();
   io.close(() => {
     server.close(async (err) => {
+      try {
+        await reminderScheduler.stop();
+      } catch (schedErr) {
+        logger.warn({ err: schedErr }, 'Error stopping ReminderScheduler');
+      }
       try {
         await getOrchestratorService().drainActiveTasks(5_000);
       } catch (drainErr) {
@@ -72,6 +81,7 @@ process.on('uncaughtException', (err) => {
 
 async function bootstrap() {
   await connectDatabase();
+  reminderScheduler.start();
 
   server.listen(env.PORT, () => {
     logger.info(

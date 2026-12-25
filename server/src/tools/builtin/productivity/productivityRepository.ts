@@ -1,6 +1,7 @@
 import {
   ProductivityItemModel,
   type ProductivityItemType,
+  type ProductivityNotificationStatus,
   type ProductivityPriority,
   type ProductivityStatus,
 } from '../../../models/index.js';
@@ -15,7 +16,8 @@ export interface ProductivityItemRecord {
   priority: ProductivityPriority;
   dueAt: string | null;
   timezone: string | null;
-  notificationStatus: 'none' | 'not_scheduled';
+  notificationStatus: ProductivityNotificationStatus;
+  deliveredAt?: string | null;
   tags: string[];
   completedAt: string | null;
   createdAt?: string;
@@ -31,7 +33,7 @@ export interface CreateProductivityItemData {
   priority?: ProductivityPriority;
   dueAt?: Date | null;
   timezone?: string | null;
-  notificationStatus?: 'none' | 'not_scheduled';
+  notificationStatus?: ProductivityNotificationStatus;
   tags?: string[];
   completedAt?: Date | null;
 }
@@ -43,6 +45,10 @@ export interface UpdateProductivityItemData {
   priority?: ProductivityPriority;
   dueAt?: Date | null;
   timezone?: string | null;
+  notificationStatus?: ProductivityNotificationStatus;
+  claimedAt?: Date | null;
+  claimedBy?: string | null;
+  deliveredAt?: Date | null;
   tags?: string[];
   completedAt?: Date | null;
 }
@@ -111,7 +117,9 @@ function toRecord(doc: Record<string, unknown>): ProductivityItemRecord {
     dueAt: doc.dueAt instanceof Date ? doc.dueAt.toISOString() : null,
     timezone: typeof doc.timezone === 'string' ? doc.timezone : null,
     notificationStatus:
-      doc.notificationStatus === 'not_scheduled' ? 'not_scheduled' : 'none',
+      (doc.notificationStatus as ProductivityNotificationStatus | undefined) ?? 'none',
+    deliveredAt:
+      doc.deliveredAt instanceof Date ? doc.deliveredAt.toISOString() : null,
     tags: Array.isArray(doc.tags) ? doc.tags.map(String) : [],
     completedAt:
       doc.completedAt instanceof Date ? doc.completedAt.toISOString() : null,
@@ -137,7 +145,11 @@ export class MongoProductivityItemRepository
       timezone: data.timezone ?? null,
       notificationStatus:
         data.notificationStatus ??
-        (data.type === 'reminder' ? 'not_scheduled' : 'none'),
+        (data.type === 'reminder'
+          ? data.dueAt
+            ? 'scheduled'
+            : 'not_scheduled'
+          : 'none'),
       tags: data.tags ?? [],
       completedAt: data.completedAt ?? null,
     });

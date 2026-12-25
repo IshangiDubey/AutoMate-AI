@@ -11,6 +11,17 @@ export const PRODUCTIVITY_STATUSES = [
 ] as const;
 export type ProductivityStatus = (typeof PRODUCTIVITY_STATUSES)[number];
 
+export const PRODUCTIVITY_NOTIFICATION_STATUSES = [
+  'none',
+  'not_scheduled',
+  'scheduled',
+  'processing',
+  'delivered',
+  'cancelled',
+] as const;
+export type ProductivityNotificationStatus =
+  (typeof PRODUCTIVITY_NOTIFICATION_STATUSES)[number];
+
 export const PRODUCTIVITY_PRIORITIES = [
   'low',
   'medium',
@@ -73,8 +84,21 @@ const productivityItemSchema = new Schema(
     },
     notificationStatus: {
       type: String,
-      enum: ['none', 'not_scheduled'],
+      enum: PRODUCTIVITY_NOTIFICATION_STATUSES,
       default: 'none',
+    },
+    claimedAt: {
+      type: Date,
+      default: null,
+    },
+    claimedBy: {
+      type: String,
+      default: null,
+      maxlength: 120,
+    },
+    deliveredAt: {
+      type: Date,
+      default: null,
     },
     tags: {
       type: [String],
@@ -100,6 +124,7 @@ const productivityItemSchema = new Schema(
 
 productivityItemSchema.index({ userId: 1, status: 1, priority: 1, dueAt: 1 });
 productivityItemSchema.index({ userId: 1, createdAt: -1 });
+productivityItemSchema.index({ type: 1, notificationStatus: 1, status: 1, dueAt: 1 });
 
 export type ProductivityItemDocument = InferSchemaType<typeof productivityItemSchema>;
 

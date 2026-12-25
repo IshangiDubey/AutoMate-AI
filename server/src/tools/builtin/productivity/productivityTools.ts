@@ -78,8 +78,8 @@ export interface ProductivityToolsOptions {
   repository: ProductivityItemRepository;
 }
 
-const REMINDER_LIMITATION_NOTE =
-  'Reminder saved to database, but background notification/alarm scheduling is NOT yet implemented (notificationStatus="not_scheduled").';
+const REMINDER_UNSCHEDULED_NOTE =
+  'Reminder saved without a dueAt timestamp; provide an explicit timezone-aware ISO dueAt to schedule delivery (notificationStatus="not_scheduled").';
 
 export function createProductivityCreateItemTool(
   options: ProductivityToolsOptions,
@@ -104,6 +104,7 @@ export function createProductivityCreateItemTool(
     async execute(input, context) {
       const dueDate = input.dueAt ? new Date(input.dueAt) : null;
       const isReminder = input.type === 'reminder';
+      const isScheduled = isReminder && dueDate !== null;
 
       const created = await options.repository.create({
         userId: context.userId,
@@ -114,18 +115,26 @@ export function createProductivityCreateItemTool(
         status: 'pending',
         dueAt: dueDate,
         timezone: input.timezone ?? (input.dueAt ? 'explicit-offset' : null),
-        notificationStatus: isReminder ? 'not_scheduled' : 'none',
+        notificationStatus: isReminder
+          ? isScheduled
+            ? 'scheduled'
+            : 'not_scheduled'
+          : 'none',
         tags: input.tags,
       });
 
       return {
         success: true,
         outputSummary: isReminder
-          ? `Saved reminder "${created.title}". ${REMINDER_LIMITATION_NOTE}`
+          ? isScheduled
+            ? `Scheduled reminder "${created.title}" for ${created.dueAt} (notificationStatus="scheduled").`
+            : `Saved reminder "${created.title}". ${REMINDER_UNSCHEDULED_NOTE}`
           : `Created ${created.type} "${created.title}" (priority: ${created.priority}).`,
         output: {
           item: created,
-          ...(isReminder ? { limitationNotice: REMINDER_LIMITATION_NOTE } : {}),
+          ...(isReminder && !isScheduled
+            ? { limitationNotice: REMINDER_UNSCHEDULED_NOTE }
+            : {}),
         },
         exitCode: 0,
       };
@@ -209,16 +218,43 @@ export function createProductivityUpdateItemTool(
     },
     timeoutMs: 10_000,
     async execute(input, context) {
+      const existing = await options.repository.findById(
+        context.userId,
+        input.itemId,
+      );
+      if (!existing) {
+        throw new ToolError('Productivity item not found.', {
+          code: 'TOOL_EXECUTION_FAILED',
+          statusCode: 404,
+          retryable: false,
+        });
+      }
+
       const patch: Parameters<ProductivityItemRepository['updateById']>[2] = {};
       if (input.title !== undefined) patch.title = input.title;
       if (input.description !== undefined) patch.description = input.description;
       if (input.status !== undefined) {
         patch.status = input.status;
         patch.completedAt = input.status === 'completed' ? new Date() : null;
+        if (
+          existing.type === 'reminder' &&
+          (input.status === 'cancelled' || input.status === 'completed')
+        ) {
+          patch.notificationStatus = 'cancelled';
+        }
       }
       if (input.priority !== undefined) patch.priority = input.priority;
       if (input.dueAt !== undefined) {
         patch.dueAt = input.dueAt ? new Date(input.dueAt) : null;
+        if (existing.type === 'reminder') {
+          const nextStatus = input.status ?? existing.status;
+          const active = nextStatus === 'pending' || nextStatus === 'in_progress';
+          patch.notificationStatus =
+            active && patch.dueAt ? 'scheduled' : active ? 'not_scheduled' : 'cancelled';
+          patch.claimedAt = null;
+          patch.claimedBy = null;
+          patch.deliveredAt = null;
+        }
       }
       if (input.timezone !== undefined) patch.timezone = input.timezone;
       if (input.tags !== undefined) patch.tags = input.tags;

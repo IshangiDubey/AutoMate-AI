@@ -119,6 +119,10 @@ router.post(
   async (req, res) => {
     const body = res.locals.validated!.body as z.infer<typeof createBodySchema>;
 
+    const dueAt = body.dueAt ? new Date(body.dueAt) : null;
+    const isReminder = body.type === 'reminder';
+    const isScheduled = isReminder && dueAt !== null;
+
     const created = await repository.create({
       userId: req.user!.id,
       type: body.type,
@@ -126,19 +130,23 @@ router.post(
       description: body.description,
       priority: body.priority,
       status: 'pending',
-      dueAt: body.dueAt ? new Date(body.dueAt) : null,
+      dueAt,
       timezone: body.timezone ?? (body.dueAt ? 'explicit-offset' : null),
-      notificationStatus: body.type === 'reminder' ? 'not_scheduled' : 'none',
+      notificationStatus: isReminder
+        ? isScheduled
+          ? 'scheduled'
+          : 'not_scheduled'
+        : 'none',
       tags: body.tags,
     });
 
     res.status(201).json({
       success: true,
       item: created,
-      ...(body.type === 'reminder'
+      ...(isReminder && !isScheduled
         ? {
             limitationNotice:
-              'Reminder saved to database, but background notification/alarm scheduling is not yet implemented.',
+              'Reminder saved without a dueAt timestamp; provide an explicit timezone-aware dueAt to schedule delivery.',
           }
         : {}),
     });
@@ -175,16 +183,36 @@ router.patch(
     >;
     const body = res.locals.validated!.body as z.infer<typeof updateBodySchema>;
 
+    const existing = await repository.findById(req.user!.id, id);
+    if (!existing) {
+      throw new NotFoundError('Productivity item not found.');
+    }
+
     const patch: Parameters<typeof repository.updateById>[2] = {};
     if (body.title !== undefined) patch.title = body.title;
     if (body.description !== undefined) patch.description = body.description;
     if (body.status !== undefined) {
       patch.status = body.status;
       patch.completedAt = body.status === 'completed' ? new Date() : null;
+      if (
+        existing.type === 'reminder' &&
+        (body.status === 'cancelled' || body.status === 'completed')
+      ) {
+        patch.notificationStatus = 'cancelled';
+      }
     }
     if (body.priority !== undefined) patch.priority = body.priority;
     if (body.dueAt !== undefined) {
       patch.dueAt = body.dueAt ? new Date(body.dueAt) : null;
+      if (existing.type === 'reminder') {
+        const nextStatus = body.status ?? existing.status;
+        const active = nextStatus === 'pending' || nextStatus === 'in_progress';
+        patch.notificationStatus =
+          active && patch.dueAt ? 'scheduled' : active ? 'not_scheduled' : 'cancelled';
+        patch.claimedAt = null;
+        patch.claimedBy = null;
+        patch.deliveredAt = null;
+      }
     }
     if (body.timezone !== undefined) patch.timezone = body.timezone;
     if (body.tags !== undefined) patch.tags = body.tags;

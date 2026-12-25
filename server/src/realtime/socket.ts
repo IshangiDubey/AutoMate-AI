@@ -14,6 +14,7 @@ import {
   type ApprovalResolvedEvent,
   type ClientToServerEvents,
   type InterServerEvents,
+  type ReminderDueEvent,
   type SandboxStartedEvent,
   type SandboxTerminatedEvent,
   type ServerToClientEvents,
@@ -258,6 +259,16 @@ export class TaskEventEmitter {
     payload: Omit<SandboxTerminatedEvent, 'emittedAt'>,
   ) {
     this.emitToOwner(ownerUserId, 'sandbox:terminated', {
+      ...payload,
+      emittedAt: new Date().toISOString(),
+    });
+  }
+
+  emitReminderDue(
+    ownerUserId: string,
+    payload: Omit<ReminderDueEvent, 'emittedAt'>,
+  ) {
+    this.io.to(getUserRoom(ownerUserId)).emit('productivity:reminder_due', {
       ...payload,
       emittedAt: new Date().toISOString(),
     });

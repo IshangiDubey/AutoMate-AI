@@ -41,9 +41,11 @@ export {
   PRODUCTIVITY_ITEM_TYPES,
   PRODUCTIVITY_STATUSES,
   PRODUCTIVITY_PRIORITIES,
+  PRODUCTIVITY_NOTIFICATION_STATUSES,
   type ProductivityItemType,
   type ProductivityStatus,
   type ProductivityPriority,
+  type ProductivityNotificationStatus,
   type ProductivityItemDocument,
 } from './ProductivityItem.js';
 export {

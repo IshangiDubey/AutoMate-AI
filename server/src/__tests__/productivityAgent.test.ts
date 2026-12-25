@@ -235,7 +235,7 @@ describe('Productivity Tools: CRUD, Validation, Summary & Reminder Honesty', () 
       stepIndex: 1,
     });
 
-    // 3. Create reminder — MUST honestly report not_scheduled!
+    // 3a. Create reminder WITH explicit dueAt -> scheduled for ReminderScheduler
     const rem = await engine.execute({
       toolId: 'productivity.create_item',
       input: {
@@ -250,12 +250,28 @@ describe('Productivity Tools: CRUD, Validation, Summary & Reminder Honesty', () 
       stepIndex: 2,
     });
     expect(rem.status).toBe('completed');
-    const remOut = rem.output as {
+    const remOut = rem.output as { item: ProductivityItemRecord };
+    expect(remOut.item.notificationStatus).toBe('scheduled');
+
+    // 3b. Create reminder WITHOUT dueAt -> honestly reports not_scheduled
+    const remNoDue = await engine.execute({
+      toolId: 'productivity.create_item',
+      input: {
+        type: 'reminder',
+        title: 'Unscheduled reminder',
+      },
+      userId: USER_A,
+      userRole: 'user',
+      userScopes: FULL_SCOPES,
+      taskId: TASK_ID,
+      stepIndex: 3,
+    });
+    const remNoDueOut = remNoDue.output as {
       item: ProductivityItemRecord;
       limitationNotice: string;
     };
-    expect(remOut.item.notificationStatus).toBe('not_scheduled');
-    expect(remOut.limitationNotice).toContain('NOT yet implemented');
+    expect(remNoDueOut.item.notificationStatus).toBe('not_scheduled');
+    expect(remNoDueOut.limitationNotice).toContain('without a dueAt');
 
     // 4. Filter by priority and search
     const filtered = await engine.execute({
@@ -304,7 +320,7 @@ describe('Productivity Tools: CRUD, Validation, Summary & Reminder Honesty', () 
         remindersNotScheduledCount: number;
       };
     }).summary;
-    expect(summary.totalItems).toBe(3);
+    expect(summary.totalItems).toBe(4);
     expect(summary.completedCount).toBe(1);
     expect(summary.overdueCount).toBe(1);
     expect(summary.dueInWindowCount).toBe(2);
@@ -615,6 +631,6 @@ describe('ProductivityAgent & AgentRegistry', () => {
     });
 
     expect(remRes.success).toBe(true);
-    expect(remRes.outputSummary).toContain('NOT yet implemented');
+    expect(remRes.outputSummary).toContain('Scheduled reminder');
   });
 });
