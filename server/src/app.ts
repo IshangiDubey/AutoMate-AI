@@ -91,6 +91,7 @@ export function createApp() {
         ...getPublicConfigSummary(),
         databaseStatus,
         databaseConnected: databaseStatus === 'connected',
+        durableCheckpointingReady: databaseStatus === 'connected',
       },
     });
   });

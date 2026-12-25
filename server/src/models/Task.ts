@@ -58,6 +58,12 @@ const taskSchema = new Schema(
       trim: true,
       maxlength: 10_000,
     },
+    /** Stable LangGraph thread ID bound to `<userId>:<taskId>` for restart-safe recovery. */
+    checkpointThreadId: {
+      type: String,
+      default: null,
+      index: true,
+    },
     status: {
       type: String,
       enum: TASK_STATUSES,

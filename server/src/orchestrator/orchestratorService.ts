@@ -1,9 +1,10 @@
-import { Command, MemorySaver, type BaseCheckpointSaver } from '@langchain/langgraph';
+import { Command, type BaseCheckpointSaver } from '@langchain/langgraph';
 import {
   createDefaultAgentRegistry,
   type AgentRegistry,
 } from '../agents/registry.js';
 import { DEFAULT_USER_SCOPES } from '../auth/permissions.js';
+import { isDatabaseConnected } from '../config/db.js';
 import { env } from '../config/env.js';
 import { getLLMProvider, type LLMProvider } from '../llm/index.js';
 import {
@@ -30,6 +31,10 @@ import {
 import { logger } from '../utils/logger.js';
 import { createInitialUsage, normalizeBudget } from './budget.js';
 import { buildOrchestratorGraph } from './graph.js';
+import {
+  MongoCheckpointer,
+  buildCheckpointThreadId,
+} from './mongoCheckpointer.js';
 import { MongoTaskPersistence } from './mongoPersistence.js';
 import type {
   OrchestratorEventSink,
@@ -76,6 +81,7 @@ export class OrchestratorService {
   private readonly persistence: TaskPersistenceAdapter;
   private readonly explicitEventSink?: OrchestratorEventSink | null;
   private readonly checkpointer: BaseCheckpointSaver;
+  private readonly usesDurableMongoCheckpointer: boolean;
   private readonly approvalTtlMs: number;
   private readonly verifyWithLlm: boolean;
   private readonly getRequireApprovalForMediumRisk?: (
@@ -85,6 +91,7 @@ export class OrchestratorService {
     string,
     { userId: string; controller: AbortController }
   >();
+  private readonly activeTaskPromises = new Set<Promise<void>>();
 
   constructor(options: OrchestratorServiceOptions = {}) {
     this.llmProviderFactory = options.llmProvider
@@ -96,11 +103,38 @@ export class OrchestratorService {
       options.toolExecutionEngine ?? getToolExecutionEngine();
     this.persistence = options.persistence ?? new MongoTaskPersistence();
     this.explicitEventSink = options.eventSink;
-    this.checkpointer = options.checkpointer ?? new MemorySaver();
+    this.usesDurableMongoCheckpointer = !options.checkpointer;
+    // Production ALWAYS uses persistent MongoCheckpointer (never silently falls back to MemorySaver).
+    this.checkpointer = options.checkpointer ?? new MongoCheckpointer();
     this.approvalTtlMs = options.approvalTtlMs ?? env.TASK_APPROVAL_TTL_MS;
     this.verifyWithLlm = options.verifyWithLlm ?? true;
     this.getRequireApprovalForMediumRisk =
       options.getRequireApprovalForMediumRisk;
+  }
+
+  private ensureDurableCheckpointerAvailable(): void {
+    if (this.usesDurableMongoCheckpointer && !isDatabaseConnected()) {
+      throw new ServiceUnavailableError(
+        'Durable MongoDB checkpointing is unavailable because the database is not connected.',
+      );
+    }
+  }
+
+  private resolveThreadConfig(userId: string, taskId: string, storedThreadId?: string | null) {
+    const expectedThreadId = buildCheckpointThreadId(userId, taskId);
+    if (storedThreadId && storedThreadId !== expectedThreadId) {
+      throw new ConflictError(
+        'Task checkpoint thread ID does not match authenticated task ownership.',
+      );
+    }
+    return {
+      threadId: expectedThreadId,
+      configurable: {
+        thread_id: expectedThreadId,
+        userId,
+        taskId,
+      },
+    };
   }
 
   private async resolveMediumRiskPreference(userId: string): Promise<boolean> {
@@ -149,6 +183,7 @@ export class OrchestratorService {
   }
 
   async startTask(input: StartTaskInput) {
+    this.ensureDurableCheckpointerAvailable();
     const preferredAgent: AgentType = input.preferredAgent ?? 'Auto';
     const budget = normalizeBudget(input.budgetOverrides, this.getDefaultBudget());
 
@@ -188,6 +223,12 @@ export class OrchestratorService {
     });
 
     const taskId = String(taskDoc._id);
+    const { threadId, configurable } = this.resolveThreadConfig(
+      input.userId,
+      taskId,
+    );
+    taskDoc.checkpointThreadId = threadId;
+    await taskDoc.save();
 
     await MessageModel.create({
       conversationId,
@@ -231,7 +272,7 @@ export class OrchestratorService {
       controller: taskController,
     });
 
-    void graph
+    const runPromise = graph
       .invoke(
         {
           taskId,
@@ -267,10 +308,11 @@ export class OrchestratorService {
           nextRoute: 'detect_intent',
         },
         {
-          configurable: { thread_id: taskId },
+          configurable,
           recursionLimit: maxGraphIterations + 10,
         },
       )
+      .then(() => undefined)
       .catch(async (err: unknown) => {
         if (taskController.signal.aborted) {
           return;
@@ -299,6 +341,9 @@ export class OrchestratorService {
         }
       });
 
+    this.activeTaskPromises.add(runPromise);
+    void runPromise.finally(() => this.activeTaskPromises.delete(runPromise));
+
     return {
       task: taskDoc.toJSON(),
       conversationId,
@@ -306,6 +351,8 @@ export class OrchestratorService {
   }
 
   async submitApprovalDecision(input: SubmitApprovalDecisionInput) {
+    this.ensureDurableCheckpointerAvailable();
+
     const approvalDoc = await ApprovalRequestModel.findOne({
       _id: input.approvalId,
       userId: input.userId,
@@ -322,6 +369,15 @@ export class OrchestratorService {
     }
 
     const taskId = String(approvalDoc.taskId);
+    const taskDoc = await TaskModel.findOne({ _id: taskId, userId: input.userId });
+    if (!taskDoc) {
+      throw new NotFoundError('Associated task not found.');
+    }
+    if (taskDoc.status !== 'awaiting_approval') {
+      throw new ConflictError(
+        `Cannot submit approval while task status is "${taskDoc.status}".`,
+      );
+    }
 
     if (approvalDoc.expiresAt && approvalDoc.expiresAt.getTime() < Date.now()) {
       approvalDoc.status = 'expired';
@@ -350,26 +406,47 @@ export class OrchestratorService {
       throw new ConflictError('Approval request has expired.');
     }
 
+    const { configurable } = this.resolveThreadConfig(
+      input.userId,
+      taskId,
+      taskDoc.checkpointThreadId,
+    );
+
     const graph = this.getCompiledGraph();
-    const checkpointState = await graph.getState({
-      configurable: { thread_id: taskId },
-    });
+    const checkpointState = await graph.getState({ configurable });
 
     if (!checkpointState?.values || !checkpointState.next?.length) {
       throw new ServiceUnavailableError(
-        'Active execution checkpoint for this task is unavailable (for example, after a server restart). Re-run the task to continue.',
+        'Durable execution checkpoint for this task is unavailable. Re-run the task to continue.',
       );
     }
 
+    // Atomic compare-and-swap so concurrent duplicate approval submissions cannot
+    // both succeed or trigger duplicate execution of the resumed graph.
     const decidedAt = new Date();
-    approvalDoc.status = input.decision;
-    approvalDoc.decisionNote = input.note ?? null;
-    approvalDoc.decidedAt = decidedAt;
-    await approvalDoc.save();
+    const updatedApproval = await ApprovalRequestModel.findOneAndUpdate(
+      {
+        _id: input.approvalId,
+        userId: input.userId,
+        status: 'pending',
+      },
+      {
+        $set: {
+          status: input.decision,
+          decisionNote: input.note ?? null,
+          decidedAt,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+
+    if (!updatedApproval) {
+      throw new ConflictError('Approval request has already been resolved.');
+    }
 
     this.getEventSink()?.emitApprovalResolved(input.userId, {
       taskId,
-      approvalId: String(approvalDoc._id),
+      approvalId: String(updatedApproval._id),
       status: input.decision,
       decisionNote: input.note ?? null,
     });
@@ -379,24 +456,23 @@ export class OrchestratorService {
       userId: input.userId,
       controller: resumeController,
     });
-    void graph
+    const resumePromise = graph
       .invoke(
         new Command({
           resume: {
-            approvalId: String(approvalDoc._id),
-            stepIndex: approvalDoc.stepIndex,
-            toolId: approvalDoc.toolId ?? null,
-            executionId: approvalDoc.executionId ?? null,
-            inputHash: approvalDoc.inputHash ?? null,
+            approvalId: String(updatedApproval._id),
+            stepIndex: updatedApproval.stepIndex,
+            toolId: updatedApproval.toolId ?? null,
+            executionId: updatedApproval.executionId ?? null,
+            inputHash: updatedApproval.inputHash ?? null,
             decision: input.decision,
             note: input.note ?? null,
             decidedAt: decidedAt.toISOString(),
           },
         }),
-        {
-          configurable: { thread_id: taskId },
-        },
+        { configurable },
       )
+      .then(() => undefined)
       .catch(async (err: unknown) => {
         if (resumeController.signal.aborted) {
           return;
@@ -425,7 +501,10 @@ export class OrchestratorService {
         }
       });
 
-    return approvalDoc.toJSON();
+    this.activeTaskPromises.add(resumePromise);
+    void resumePromise.finally(() => this.activeTaskPromises.delete(resumePromise));
+
+    return updatedApproval.toJSON();
   }
 
   async cancelTask(userId: string, taskId: string) {
@@ -473,6 +552,52 @@ export class OrchestratorService {
   /** Test/observability helper: returns whether a task has an active AbortController. */
   hasActiveTask(taskId: string): boolean {
     return this.activeTasks.has(taskId);
+  }
+
+  /**
+   * Read-only recovery inspection for a user-owned task.
+   * Never automatically reruns non-idempotent tools after a restart.
+   */
+  async getRecoverableTaskStatus(userId: string, taskId: string) {
+    this.ensureDurableCheckpointerAvailable();
+    const taskDoc = await TaskModel.findOne({ _id: taskId, userId });
+    if (!taskDoc) {
+      throw new NotFoundError('Task not found.');
+    }
+
+    const { threadId, configurable } = this.resolveThreadConfig(
+      userId,
+      taskId,
+      taskDoc.checkpointThreadId,
+    );
+    const graph = this.getCompiledGraph();
+    const state = await graph.getState({ configurable });
+    const hasCheckpoint = Boolean(state?.values);
+    const nextNodes = state?.next ?? [];
+
+    return {
+      taskId,
+      threadId,
+      status: taskDoc.status,
+      hasCheckpoint,
+      nextNodes,
+      canResumeApproval:
+        taskDoc.status === 'awaiting_approval' && hasCheckpoint && nextNodes.length > 0,
+    };
+  }
+
+  /**
+   * Gracefully drains active in-flight graph tasks before shutting down MongoDB.
+   */
+  async drainActiveTasks(timeoutMs = 5000): Promise<void> {
+    if (this.activeTaskPromises.size === 0) return;
+    await Promise.race([
+      Promise.allSettled(Array.from(this.activeTaskPromises)),
+      new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, timeoutMs);
+        t.unref?.();
+      }),
+    ]);
   }
 
   async getTaskSnapshot(userId: string, taskId: string) {

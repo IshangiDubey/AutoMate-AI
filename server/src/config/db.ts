@@ -9,6 +9,7 @@ export type DatabaseStatus =
   | 'unconfigured';
 
 let listenersAttached = false;
+let inFlightConnect: Promise<boolean> | null = null;
 
 function attachConnectionListeners() {
   if (listenersAttached) return;
@@ -58,24 +59,37 @@ export async function connectDatabase(): Promise<boolean> {
     return true;
   }
 
+  if (inFlightConnect) {
+    return inFlightConnect;
+  }
+
   attachConnectionListeners();
 
-  try {
-    await mongoose.connect(env.MONGODB_URI, {
-      serverSelectionTimeoutMS: 5000,
-      autoIndex: env.NODE_ENV !== 'production',
-    });
-    return true;
-  } catch (err) {
-    logger.error(
-      { err },
-      'Failed to connect to MongoDB. Server will continue running without DB connectivity.',
-    );
-    return false;
-  }
+  inFlightConnect = (async () => {
+    try {
+      await mongoose.connect(env.MONGODB_URI!, {
+        serverSelectionTimeoutMS: 5000,
+        autoIndex: env.NODE_ENV !== 'production',
+      });
+      return true;
+    } catch (err) {
+      logger.error(
+        { err },
+        'Failed to connect to MongoDB. Server will continue running without DB connectivity.',
+      );
+      return false;
+    } finally {
+      inFlightConnect = null;
+    }
+  })();
+
+  return inFlightConnect;
 }
 
 export async function disconnectDatabase(): Promise<void> {
+  if (inFlightConnect) {
+    await inFlightConnect.catch(() => false);
+  }
   if (mongoose.connection.readyState !== 0) {
     await mongoose.disconnect();
     logger.info('MongoDB disconnected cleanly');

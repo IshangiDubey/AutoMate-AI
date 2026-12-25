@@ -32,6 +32,11 @@ export {
 } from './graph.js';
 export { MongoTaskPersistence } from './mongoPersistence.js';
 export {
+  MongoCheckpointer,
+  buildCheckpointThreadId,
+  parseCheckpointThreadId,
+} from './mongoCheckpointer.js';
+export {
   OrchestratorService,
   getOrchestratorService,
   type OrchestratorServiceOptions,

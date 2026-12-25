@@ -66,3 +66,9 @@ export {
   MemoryEntryModel,
   type MemoryEntryDocument,
 } from './MemoryEntry.js';
+export {
+  LangGraphCheckpointModel,
+  LangGraphWriteModel,
+  type LangGraphCheckpointDocument,
+  type LangGraphWriteDocument,
+} from './LangGraphCheckpoint.js';

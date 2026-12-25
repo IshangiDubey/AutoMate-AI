@@ -6,6 +6,7 @@ import {
   getDatabaseStatus,
 } from './config/db.js';
 import { env, getPublicConfigSummary } from './config/env.js';
+import { getOrchestratorService } from './orchestrator/index.js';
 import {
   clearTaskEventEmitter,
   setTaskEventEmitter,
@@ -35,6 +36,11 @@ function shutdown(signal: string, exitCode = 0) {
   clearTaskEventEmitter();
   io.close(() => {
     server.close(async (err) => {
+      try {
+        await getOrchestratorService().drainActiveTasks(5_000);
+      } catch (drainErr) {
+        logger.warn({ err: drainErr }, 'Error draining active orchestrator tasks');
+      }
       try {
         await disconnectDatabase();
       } catch (dbErr) {
