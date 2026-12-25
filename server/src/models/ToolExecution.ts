@@ -10,9 +10,6 @@ const toolExecutionSchema = new Schema(
     },
     idempotencyKey: {
       type: String,
-      default: null,
-      unique: true,
-      sparse: true,
     },
     userId: {
       type: Schema.Types.ObjectId,
@@ -124,6 +121,13 @@ const toolExecutionSchema = new Schema(
 );
 
 toolExecutionSchema.index({ userId: 1, taskId: 1, stepIndex: 1 });
+toolExecutionSchema.index(
+  { idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
+  },
+);
 toolExecutionSchema.index({ userId: 1, createdAt: -1 });
 
 export type ToolExecutionDocument = InferSchemaType<typeof toolExecutionSchema>;

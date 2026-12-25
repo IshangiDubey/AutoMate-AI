@@ -59,7 +59,6 @@ export class MongoToolExecutionPersistence implements ToolExecutionPersistence {
 
   async save(record: ToolExecutionRecord): Promise<ToolExecutionRecord> {
     const update: Record<string, unknown> = {
-      idempotencyKey: record.idempotencyKey ?? undefined,
       userId: record.userId,
       taskId: record.taskId,
       stepIndex: record.stepIndex,
@@ -80,6 +79,10 @@ export class MongoToolExecutionPersistence implements ToolExecutionPersistence {
       completedAt: record.completedAt ? new Date(record.completedAt) : null,
       durationMs: record.durationMs,
     };
+
+    if (typeof record.idempotencyKey === 'string' && record.idempotencyKey.length > 0) {
+      update.idempotencyKey = record.idempotencyKey;
+    }
 
     const saved = await ToolExecutionModel.findOneAndUpdate(
       { executionId: record.executionId, userId: record.userId },

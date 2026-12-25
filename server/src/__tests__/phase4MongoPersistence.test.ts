@@ -17,9 +17,11 @@ import type { LLMProvider } from '../llm/types.js';
 import { createUnavailableUsage } from '../llm/usage.js';
 import {
   ApprovalRequestModel,
+  BudgetModel,
   LangGraphCheckpointModel,
   LangGraphWriteModel,
   TaskModel,
+  ToolExecutionModel,
   UserModel,
 } from '../models/index.js';
 import {
@@ -163,6 +165,13 @@ describe('Phase 4 — Real MongoDB CRUD, Checkpointing & Restart-Safe HITL Recov
     }
 
     await mongoose.connection.dropDatabase();
+    await Promise.all([
+      UserModel.init(),
+      BudgetModel.init(),
+      ToolExecutionModel.init(),
+      LangGraphCheckpointModel.init(),
+      LangGraphWriteModel.init(),
+    ]);
     mongoAvailable = true;
 
     const [a, b] = await Promise.all([
@@ -596,5 +605,210 @@ describe('Phase 4 — Real MongoDB CRUD, Checkpointing & Restart-Safe HITL Recov
     );
     expect(rejResult.status).toBe('failed');
     expect(await finRepo.findTransactionById(userAId, tx2.id)).not.toBeNull();
+  }, 30_000);
+
+  it('prevents concurrent duplicate approval submissions and blocks resuming cancelled tasks', async () => {
+    if (!mongoAvailable) return;
+
+    const finRepo = new MongoFinanceRepository();
+    const tx = await finRepo.createTransaction({
+      userId: userAId,
+      type: 'expense',
+      amountMinor: 5000,
+      currency: 'INR',
+      category: 'food',
+      paymentMethod: 'cash',
+      description: 'Concurrent approval guard',
+      occurredAt: new Date('2026-05-11T12:00:00Z'),
+      timezone: 'UTC',
+    });
+
+    const convId = new mongoose.Types.ObjectId();
+    const taskDoc = await TaskModel.create({
+      userId: userAId,
+      conversationId: convId,
+      objective: `Delete concurrent ${tx.id}`,
+      status: 'queued',
+    });
+    const taskId = String(taskDoc._id);
+    const tid = buildCheckpointThreadId(userAId, taskId);
+    taskDoc.checkpointThreadId = tid;
+    await taskDoc.save();
+
+    const toolRegistry = new ToolRegistry();
+    toolRegistry.register(createDeleteTransactionTool({ repository: finRepo }));
+    const toolEngine = new ToolExecutionEngine({
+      registry: toolRegistry,
+      persistence: new MongoToolExecutionPersistence(),
+    });
+    const agentRegistry = new AgentRegistry();
+    agentRegistry.register(new FinanceAgent());
+    const llm = makeFakeLLM((schemaName) => {
+      if (schemaName === 'IntentDetectionResult') {
+        return {
+          intent: 'delete_transaction',
+          primaryAgent: 'Finance',
+          selectedAgents: ['Finance'],
+          confidence: 0.99,
+          reasoning: 'Delete tx',
+          riskFlags: ['destructive_delete'],
+        };
+      }
+      if (schemaName === 'TaskPlanResult') {
+        return {
+          summary: 'Delete tx',
+          steps: [
+            {
+              title: 'Delete tx',
+              description: 'Delete user transaction',
+              agent: 'Finance',
+              toolName: null,
+              requiresApproval: true,
+              riskLevel: 'high',
+              acceptanceCriteria: 'Deleted only after approval',
+            },
+          ],
+        };
+      }
+      if (schemaName === 'FinanceAction') {
+        return { action: 'delete_transaction', transactionId: tx.id };
+      }
+      throw new Error(`Unexpected schema: ${schemaName}`);
+    });
+
+    const sharedDeps = {
+      llmProvider: llm,
+      agentRegistry,
+      toolRegistry,
+      toolExecutionEngine: toolEngine,
+      persistence: new MongoTaskPersistence(),
+      checkpointer: new MongoCheckpointer(),
+      eventSink: {
+        emitTaskCreated: vi.fn(),
+        emitTaskPlan: vi.fn(),
+        emitStepStarted: vi.fn(),
+        emitStepCompleted: vi.fn(),
+        emitStepFailed: vi.fn(),
+        emitApprovalRequested: vi.fn(),
+        emitApprovalResolved: vi.fn(),
+        emitTaskCompleted: vi.fn(),
+        emitTaskFailed: vi.fn(),
+      },
+      verifyWithLlm: false,
+    };
+
+    const g = buildOrchestratorGraph(sharedDeps);
+    const gRes = await g.invoke(
+      {
+        taskId,
+        userId: userAId,
+        userRole: 'user',
+        userScopes: ['tools:read', 'finance:read', 'finance:write'],
+        requireApprovalForMediumRisk: false,
+        defaultCurrency: 'INR',
+        conversationId: String(convId),
+        objective: `Delete concurrent ${tx.id}`,
+        preferredAgent: 'Finance',
+        budget: {
+          maxSteps: 4,
+          maxRetriesPerStep: 1,
+          maxLlmCalls: 10,
+          maxTokens: 10_000,
+          maxDurationMs: 30_000,
+        },
+        usage: createInitialUsage(),
+        startedAtMs: Date.now(),
+        status: 'queued',
+        intentResult: null,
+        planSummary: null,
+        plan: [],
+        currentStepIndex: null,
+        stepAttempts: {},
+        observations: [],
+        pendingApproval: null,
+        pendingApprovalRequest: null,
+        approvalDecisions: [],
+        lastFailureDiagnosis: null,
+        lastError: null,
+        lastErrorCode: null,
+        lastErrorRetryable: false,
+        verification: null,
+        finalAnswer: null,
+        error: null,
+        iterationCount: 0,
+        maxGraphIterations: 25,
+        nextRoute: 'detect_intent',
+      },
+      {
+        configurable: { thread_id: tid, userId: userAId, taskId },
+      },
+    );
+
+    const approvalDoc = await ApprovalRequestModel.findOne({ taskId, userId: userAId });
+    expect(
+      approvalDoc,
+      JSON.stringify({
+        status: gRes.status,
+        error: gRes.error,
+        lastError: gRes.lastError,
+        lastErrorCode: gRes.lastErrorCode,
+        pendingApproval: gRes.pendingApproval,
+      }),
+    ).not.toBeNull();
+
+    const svc = new OrchestratorService(sharedDeps);
+
+    // Fire two identical approval decisions simultaneously — exactly one may win
+    const results = await Promise.allSettled([
+      svc.submitApprovalDecision({
+        userId: userAId,
+        approvalId: String(approvalDoc!._id),
+        decision: 'approved',
+      }),
+      svc.submitApprovalDecision({
+        userId: userAId,
+        approvalId: String(approvalDoc!._id),
+        decision: 'approved',
+      }),
+    ]);
+
+    const fulfilled = results.filter((r) => r.status === 'fulfilled');
+    const rejected = results.filter((r) => r.status === 'rejected');
+    expect(fulfilled).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      statusCode: 409,
+    });
+    await svc.drainActiveTasks(10_000);
+    expect(await finRepo.findTransactionById(userAId, tx.id)).toBeNull();
+
+    // Cancelled task with a pending approval MUST NOT resume
+    const cancelledTask = await TaskModel.create({
+      userId: userAId,
+      conversationId: convId,
+      objective: 'Already cancelled task',
+      status: 'cancelled',
+      checkpointThreadId: buildCheckpointThreadId(userAId, new mongoose.Types.ObjectId().toHexString()),
+    });
+    const cancelledApproval = await ApprovalRequestModel.create({
+      taskId: cancelledTask._id,
+      userId: userAId,
+      stepIndex: 0,
+      actionType: 'finance.delete_transaction',
+      toolId: 'finance.delete_transaction',
+      executionId: `exec-canc-${Date.now()}`,
+      inputHash: computeInputHash({ transactionId: tx.id }),
+      riskLevel: 'high',
+      summary: 'Cancelled task approval',
+      status: 'pending',
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await expect(
+      svc.submitApprovalDecision({
+        userId: userAId,
+        approvalId: String(cancelledApproval._id),
+        decision: 'approved',
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
   }, 30_000);
 });
