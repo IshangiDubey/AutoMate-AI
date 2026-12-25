@@ -12,7 +12,12 @@ import {
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { apiRateLimiter } from './middleware/rateLimit.js';
 import { requestIdMiddleware } from './middleware/requestId.js';
+import agentRoutes from './routes/agents.js';
 import approvalRoutes from './routes/approvals.js';
+import artifactRoutes from './routes/artifacts.js';
+import datasetRoutes from './routes/datasets.js';
+import financeRoutes from './routes/finance.js';
+import productivityRoutes from './routes/productivity.js';
 import authRoutes from './routes/auth.js';
 import conversationRoutes from './routes/conversations.js';
 import taskRoutes from './routes/tasks.js';
@@ -84,6 +89,11 @@ export function createApp() {
   app.use('/api/tasks', taskRoutes);
   app.use('/api/approvals', approvalRoutes);
   app.use('/api/tools', toolRoutes);
+  app.use('/api/agents', agentRoutes);
+  app.use('/api/artifacts', artifactRoutes);
+  app.use('/api/datasets', datasetRoutes);
+  app.use('/api/productivity', productivityRoutes);
+  app.use('/api/finance', financeRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

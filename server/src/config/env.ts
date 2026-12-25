@@ -100,6 +100,34 @@ const envSchema = z
       .min(1024)
       .max(1_048_576)
       .default(65_536),
+    SEARCH_PROVIDER: z.enum(['none', 'tavily', 'serpapi']).default('none'),
+    SEARCH_API_KEY: optionalNonEmptyString,
+    RESEARCH_FETCH_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024)
+      .max(5 * 1024 * 1024)
+      .default(512 * 1024),
+    RESEARCH_MAX_QUERIES: z.coerce.number().int().min(1).max(5).default(3),
+    ARTIFACT_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024)
+      .max(1_048_576)
+      .default(100 * 1024),
+    CODING_MAX_DEBUG_ITERATIONS: z.coerce.number().int().min(0).max(3).default(2),
+    MAX_DATASET_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024)
+      .max(20 * 1024 * 1024)
+      .default(5 * 1024 * 1024),
+    MAX_DATASET_ROWS: z.coerce
+      .number()
+      .int()
+      .min(10)
+      .max(200_000)
+      .default(50_000),
     TASK_MAX_STEPS: z.coerce.number().int().min(1).max(16).default(8),
     TASK_MAX_RETRIES_PER_STEP: z.coerce.number().int().min(0).max(5).default(2),
     TASK_MAX_LLM_CALLS: z.coerce.number().int().min(1).max(50).default(20),
