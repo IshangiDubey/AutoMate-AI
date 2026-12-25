@@ -166,6 +166,7 @@ export {
   sandboxCodeInputSchema,
 } from './builtin/sandboxCodeTool.js';
 export {
+  TavilySearchProvider,
   UnconfiguredSearchProvider,
   createSearchProviderFromEnv,
   type SearchProvider,
@@ -173,6 +174,7 @@ export {
   type SearchRequest,
   type SearchResponse,
   type SearchResultItem,
+  type TavilySearchProviderOptions,
 } from './builtin/research/searchProvider.js';
 export {
   isBlockedIpAddress,
