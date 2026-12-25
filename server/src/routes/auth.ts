@@ -10,8 +10,13 @@ import { requireAuth } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import { requireDatabase } from '../middleware/requireDb.js';
 import { validateRequest } from '../middleware/validate.js';
-import { UserModel } from '../models/index.js';
-import { ConflictError, UnauthorizedError } from '../utils/errors.js';
+import { AGENT_TYPES, UserModel } from '../models/index.js';
+import { COMMON_ISO_CURRENCIES } from '../tools/builtin/finance/money.js';
+import {
+  ConflictError,
+  NotFoundError,
+  UnauthorizedError,
+} from '../utils/errors.js';
 import { getAuthCookieOptions, signAccessToken } from '../utils/jwt.js';
 import { logger } from '../utils/logger.js';
 
@@ -36,6 +41,28 @@ const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email('Please provide a valid email address'),
   password: z.string().min(1, 'Password is required').max(128),
 });
+
+const updatePreferencesSchema = z
+  .object({
+    defaultAgent: z.enum(AGENT_TYPES).optional(),
+    requireApprovalForMediumRisk: z.boolean().optional(),
+    defaultCurrency: z
+      .string()
+      .trim()
+      .transform((v) => v.toUpperCase())
+      .refine(
+        (v) => /^[A-Z]{3}$/.test(v) && COMMON_ISO_CURRENCIES.has(v),
+        'defaultCurrency must be a valid supported ISO 4217 currency code',
+      )
+      .optional(),
+  })
+  .refine(
+    (d) =>
+      d.defaultAgent !== undefined ||
+      d.requireApprovalForMediumRisk !== undefined ||
+      d.defaultCurrency !== undefined,
+    { message: 'Provide at least one preference field to update.' },
+  );
 
 function formatUserResponse(user: {
   _id: unknown;
@@ -64,6 +91,7 @@ function formatUserResponse(user: {
     preferences: user.preferences ?? {
       defaultAgent: 'Auto',
       requireApprovalForMediumRisk: false,
+      defaultCurrency: 'INR',
     },
     createdAt: user.createdAt,
   };
@@ -176,5 +204,44 @@ router.get('/me', requireDatabase, requireAuth, async (req, res) => {
     user: formatUserResponse(userDoc),
   });
 });
+
+router.patch(
+  '/preferences',
+  requireDatabase,
+  requireAuth,
+  validateRequest({ body: updatePreferencesSchema }),
+  async (req, res) => {
+    const body = res.locals.validated!.body as z.infer<
+      typeof updatePreferencesSchema
+    >;
+
+    const setFields: Record<string, unknown> = {};
+    if (body.defaultAgent !== undefined) {
+      setFields['preferences.defaultAgent'] = body.defaultAgent;
+    }
+    if (body.requireApprovalForMediumRisk !== undefined) {
+      setFields['preferences.requireApprovalForMediumRisk'] =
+        body.requireApprovalForMediumRisk;
+    }
+    if (body.defaultCurrency !== undefined) {
+      setFields['preferences.defaultCurrency'] = body.defaultCurrency;
+    }
+
+    const updated = await UserModel.findByIdAndUpdate(
+      req.user!.id,
+      { $set: setFields },
+      { returnDocument: 'after', runValidators: true },
+    );
+
+    if (!updated) {
+      throw new NotFoundError('User account no longer exists.');
+    }
+
+    res.status(200).json({
+      success: true,
+      user: formatUserResponse(updated),
+    });
+  },
+);
 
 export default router;

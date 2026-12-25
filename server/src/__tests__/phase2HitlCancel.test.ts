@@ -157,6 +157,7 @@ function baseState(overrides: Record<string, unknown> = {}) {
     userRole: 'user' as const,
     userScopes: ['tools:read', 'sandbox:execute', 'finance:read', 'finance:write'],
     requireApprovalForMediumRisk: false,
+    defaultCurrency: 'INR',
     conversationId: '507f1f77bcf86cd7994390cc',
     objective: 'Delete transaction 507f1f77bcf86cd799440001',
     preferredAgent: 'Finance' as const,

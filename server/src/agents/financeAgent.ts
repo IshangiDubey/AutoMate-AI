@@ -21,7 +21,7 @@ const financeActionPlanSchema = z.discriminatedUnion('action', [
     type: z.enum(FINANCE_TRANSACTION_TYPES),
     amount: z.union([z.string().trim().min(1), z.number().positive()]).optional(),
     amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-    currency: z.string().trim().min(3).max(3).default('INR'),
+    currency: z.string().trim().min(3).max(3).optional(),
     category: z.enum(FINANCE_CATEGORIES),
     paymentMethod: z.enum(PAYMENT_METHODS).default('unspecified'),
     description: z.string().trim().max(500).default(''),
@@ -61,7 +61,7 @@ const financeActionPlanSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('get_summary'),
     window: z.enum(['daily', 'weekly', 'monthly']).default('monthly'),
-    currency: z.string().trim().min(3).max(3).default('INR'),
+    currency: z.string().trim().min(3).max(3).optional(),
     referenceDate: z.string().trim().optional(),
   }),
   z.object({
@@ -70,16 +70,16 @@ const financeActionPlanSchema = z.discriminatedUnion('action', [
     period: z.string().trim().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
     limit: z.union([z.string().trim().min(1), z.number().positive()]).optional(),
     limitMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-    currency: z.string().trim().min(3).max(3).default('INR'),
+    currency: z.string().trim().min(3).max(3).optional(),
   }),
   z.object({
     action: z.literal('get_budget_status'),
     period: z.string().trim().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-    currency: z.string().trim().min(3).max(3).default('INR'),
+    currency: z.string().trim().min(3).max(3).optional(),
   }),
   z.object({
     action: z.literal('compare_periods'),
-    currency: z.string().trim().min(3).max(3).default('INR'),
+    currency: z.string().trim().min(3).max(3).optional(),
     periodAFrom: z.string().trim().min(1),
     periodATo: z.string().trim().min(1),
     periodBFrom: z.string().trim().min(1),
@@ -147,6 +147,11 @@ export class FinanceAgent implements SpecialistAgent {
     }
 
     let totalUsage = createUnavailableUsage();
+    const defaultCurrency =
+      typeof context.defaultCurrency === 'string' &&
+      context.defaultCurrency.trim().length === 3
+        ? context.defaultCurrency.trim().toUpperCase()
+        : 'INR';
 
     // 1. Parse instruction into a validated structured action (or clarification)
     let plannedAction: z.output<typeof financeActionPlanSchema>;
@@ -161,7 +166,7 @@ export class FinanceAgent implements SpecialistAgent {
               'This is MANUAL personal-finance tracking ONLY. Never connect to banks, initiate payments, or give investment advice.',
               'NEVER invent amounts, dates, transaction IDs, currencies, or payment methods.',
               'Default paymentMethod to "unspecified" when not explicitly stated by the user.',
-              'Default currency to "INR" ONLY when the user did not mention another currency.',
+              `Default currency to "${defaultCurrency}" ONLY when the user did not mention another currency. NEVER silently convert currencies.`,
               'If essential details are missing (e.g. amount, transaction type, or occurredAt date for add_transaction; transactionId for update/delete; limit or period for manage_budget), return action="needs_clarification" listing missingFields and a concise question.',
               'All dates/timestamps MUST include an explicit ISO-8601 timezone offset (Z or ±HH:MM).',
               'Prefer decimal string amounts (e.g. "250.50") to preserve exact minor currency units.',
@@ -217,8 +222,19 @@ export class FinanceAgent implements SpecialistAgent {
     }
 
     const toolId = ACTION_TO_TOOL_ID[plannedAction.action];
-    const { action: _action, ...toolInput } = plannedAction;
-    void _action;
+    const { action, ...rawToolInput } = plannedAction;
+    const actionsUsingDefaultCurrency = new Set<FinanceToolAction>([
+      'add_transaction',
+      'get_summary',
+      'manage_budget',
+      'get_budget_status',
+      'compare_periods',
+    ]);
+    const toolInput =
+      actionsUsingDefaultCurrency.has(action) &&
+      !('currency' in rawToolInput && rawToolInput.currency)
+        ? { ...rawToolInput, currency: defaultCurrency }
+        : rawToolInput;
 
     // 3. Execute strictly via ToolExecutionEngine (Zod, scopes, ownership, approval, exact math)
     try {

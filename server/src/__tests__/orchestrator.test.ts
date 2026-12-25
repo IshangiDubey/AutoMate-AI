@@ -146,6 +146,7 @@ function baseInitialState(overrides?: Record<string, unknown>) {
     userRole: 'user' as const,
     userScopes: ['tools:read', 'sandbox:execute'],
     requireApprovalForMediumRisk: false,
+    defaultCurrency: 'INR',
     conversationId: '507f1f77bcf86cd7994390cc',
     objective: 'Research TypeScript 6 features and summarize findings',
     preferredAgent: 'Auto' as const,

@@ -23,6 +23,7 @@ export const OrchestratorStateAnnotation = Annotation.Root({
   userRole: Annotation<'user' | 'admin'>,
   userScopes: Annotation<string[]>,
   requireApprovalForMediumRisk: Annotation<boolean>,
+  defaultCurrency: Annotation<string>,
   conversationId: Annotation<string>,
   objective: Annotation<string>,
   preferredAgent: Annotation<AgentType>,

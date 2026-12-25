@@ -137,14 +137,36 @@ export class OrchestratorService {
     };
   }
 
-  private async resolveMediumRiskPreference(userId: string): Promise<boolean> {
+  private async resolveUserPreferences(
+    userId: string,
+  ): Promise<{ requireApprovalForMediumRisk: boolean; defaultCurrency: string }> {
     if (this.getRequireApprovalForMediumRisk) {
-      return Boolean(await this.getRequireApprovalForMediumRisk(userId));
+      return {
+        requireApprovalForMediumRisk: Boolean(
+          await this.getRequireApprovalForMediumRisk(userId),
+        ),
+        defaultCurrency: 'INR',
+      };
     }
     const userDoc = await UserModel.findById(userId)
-      .select('preferences.requireApprovalForMediumRisk')
-      .lean<{ preferences?: { requireApprovalForMediumRisk?: boolean } } | null>();
-    return Boolean(userDoc?.preferences?.requireApprovalForMediumRisk);
+      .select('preferences.requireApprovalForMediumRisk preferences.defaultCurrency')
+      .lean<{
+        preferences?: {
+          requireApprovalForMediumRisk?: boolean;
+          defaultCurrency?: string;
+        };
+      } | null>();
+    const rawCurr = userDoc?.preferences?.defaultCurrency;
+    const defaultCurrency =
+      typeof rawCurr === 'string' && /^[A-Z]{3}$/.test(rawCurr.trim().toUpperCase())
+        ? rawCurr.trim().toUpperCase()
+        : 'INR';
+    return {
+      requireApprovalForMediumRisk: Boolean(
+        userDoc?.preferences?.requireApprovalForMediumRisk,
+      ),
+      defaultCurrency,
+    };
   }
 
   private getTaskSignal = (taskId: string): AbortSignal | undefined =>
@@ -263,8 +285,8 @@ export class OrchestratorService {
     const userScopes: string[] = Array.isArray(input.userScopes)
       ? [...input.userScopes]
       : [...DEFAULT_USER_SCOPES[userRole]];
-    const requireApprovalForMediumRisk =
-      await this.resolveMediumRiskPreference(input.userId);
+    const { requireApprovalForMediumRisk, defaultCurrency } =
+      await this.resolveUserPreferences(input.userId);
 
     const taskController = new AbortController();
     this.activeTasks.set(taskId, {
@@ -280,6 +302,7 @@ export class OrchestratorService {
           userRole,
           userScopes,
           requireApprovalForMediumRisk,
+          defaultCurrency,
           conversationId,
           objective: input.objective,
           preferredAgent,

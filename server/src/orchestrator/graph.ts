@@ -957,6 +957,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
           toolExecutor: toolExecutionEngine,
           approval: agentApproval,
           requireApprovalForMediumRisk: state.requireApprovalForMediumRisk,
+          defaultCurrency: state.defaultCurrency,
           allowApprovalPause: true,
         });
 

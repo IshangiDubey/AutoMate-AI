@@ -8,12 +8,12 @@ import {
   FINANCE_CATEGORIES,
   FINANCE_TRANSACTION_TYPES,
   PAYMENT_METHODS,
+  UserModel,
 } from '../models/index.js';
 import {
   MongoFinanceRepository,
   assertValidCurrency,
   compareFinancePeriods,
-  comparePeriodsSchema,
   computeBudgetStatus,
   computeFinanceSummary,
   currencyCodeSchema,
@@ -37,7 +37,7 @@ const createTransactionBodySchema = z
     type: z.enum(FINANCE_TRANSACTION_TYPES),
     amount: z.union([z.string().trim().min(1), z.number().positive()]).optional(),
     amountMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-    currency: currencyCodeSchema.default('INR'),
+    currency: currencyCodeSchema.optional(),
     category: z.enum(FINANCE_CATEGORIES),
     paymentMethod: z.enum(PAYMENT_METHODS).default('unspecified'),
     description: z.string().trim().max(500).default(''),
@@ -76,8 +76,16 @@ const listTransactionsQuerySchema = z.object({
 
 const summaryQuerySchema = z.object({
   window: z.enum(['daily', 'weekly', 'monthly']).default('monthly'),
-  currency: currencyCodeSchema.default('INR'),
+  currency: currencyCodeSchema.optional(),
   referenceDate: isoDateWithTimezoneSchema.optional(),
+});
+
+const compareQuerySchema = z.object({
+  currency: currencyCodeSchema.optional(),
+  periodAFrom: isoDateWithTimezoneSchema,
+  periodATo: isoDateWithTimezoneSchema,
+  periodBFrom: isoDateWithTimezoneSchema,
+  periodBTo: isoDateWithTimezoneSchema,
 });
 
 const listBudgetsQuerySchema = z.object({
@@ -91,7 +99,7 @@ const upsertBudgetBodySchema = z
     period: periodSchema,
     limit: z.union([z.string().trim().min(1), z.number().positive()]).optional(),
     limitMinor: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-    currency: currencyCodeSchema.default('INR'),
+    currency: currencyCodeSchema.optional(),
   })
   .refine(
     (d) => (d.limit !== undefined) !== (d.limitMinor !== undefined),
@@ -100,8 +108,18 @@ const upsertBudgetBodySchema = z
 
 const budgetStatusQuerySchema = z.object({
   period: periodSchema,
-  currency: currencyCodeSchema.default('INR'),
+  currency: currencyCodeSchema.optional(),
 });
+
+async function resolveDefaultCurrency(userId: string): Promise<string> {
+  const userDoc = await UserModel.findById(userId)
+    .select('preferences.defaultCurrency')
+    .lean<{ preferences?: { defaultCurrency?: string } } | null>();
+  const raw = userDoc?.preferences?.defaultCurrency;
+  return typeof raw === 'string' && /^[A-Z]{3}$/.test(raw.trim().toUpperCase())
+    ? raw.trim().toUpperCase()
+    : 'INR';
+}
 
 function getMonthRange(period: string): { from: Date; to: Date } {
   const [yearStr, monthStr] = period.split('-');
@@ -122,10 +140,11 @@ router.get(
   async (req, res) => {
     const query = (res.locals.validated?.query ?? {
       window: 'monthly',
-      currency: 'INR',
     }) as z.infer<typeof summaryQuerySchema>;
 
-    const currency = assertValidCurrency(query.currency);
+    const currency = assertValidCurrency(
+      query.currency ?? (await resolveDefaultCurrency(req.user!.id)),
+    );
     const refDate = query.referenceDate ? new Date(query.referenceDate) : new Date();
     const range = getWindowRange(query.window, refDate);
     const items = await repository.listTransactions(req.user!.id, {
@@ -147,10 +166,12 @@ router.get(
 router.get(
   '/compare',
   requireScope('finance:read'),
-  validateRequest({ query: comparePeriodsSchema }),
+  validateRequest({ query: compareQuerySchema }),
   async (req, res) => {
-    const query = res.locals.validated!.query as z.infer<typeof comparePeriodsSchema>;
-    const currency = assertValidCurrency(query.currency);
+    const query = res.locals.validated!.query as z.infer<typeof compareQuerySchema>;
+    const currency = assertValidCurrency(
+      query.currency ?? (await resolveDefaultCurrency(req.user!.id)),
+    );
     const aFrom = new Date(query.periodAFrom);
     const aTo = new Date(query.periodATo);
     const bFrom = new Date(query.periodBFrom);
@@ -187,7 +208,9 @@ router.get(
     const query = res.locals.validated!.query as z.infer<
       typeof budgetStatusQuerySchema
     >;
-    const currency = assertValidCurrency(query.currency);
+    const currency = assertValidCurrency(
+      query.currency ?? (await resolveDefaultCurrency(req.user!.id)),
+    );
     const range = getMonthRange(query.period);
 
     const [budgets, transactions] = await Promise.all([
@@ -243,7 +266,9 @@ router.put(
     const body = res.locals.validated!.body as z.infer<
       typeof upsertBudgetBodySchema
     >;
-    const currency = assertValidCurrency(body.currency);
+    const currency = assertValidCurrency(
+      body.currency ?? (await resolveDefaultCurrency(req.user!.id)),
+    );
     const limitMinor =
       body.limitMinor !== undefined
         ? body.limitMinor
@@ -313,7 +338,9 @@ router.post(
     const body = res.locals.validated!.body as z.infer<
       typeof createTransactionBodySchema
     >;
-    const currency = assertValidCurrency(body.currency);
+    const currency = assertValidCurrency(
+      body.currency ?? (await resolveDefaultCurrency(req.user!.id)),
+    );
     const amountMinor =
       body.amountMinor !== undefined
         ? body.amountMinor

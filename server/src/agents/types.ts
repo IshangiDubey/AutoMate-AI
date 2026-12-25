@@ -44,6 +44,8 @@ export interface AgentExecutionContext {
   toolExecutor?: ToolExecutionEngine;
   approval?: VerifiedApprovalBinding | null;
   requireApprovalForMediumRisk?: boolean;
+  /** User's preferred ISO 4217 currency code (defaults to 'INR' when omitted). */
+  defaultCurrency?: string;
   allowApprovalPause?: boolean;
 }
 

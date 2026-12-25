@@ -1,5 +1,6 @@
 import mongoose, { Schema, type InferSchemaType } from 'mongoose';
 import { DEFAULT_USER_SCOPES } from '../auth/permissions.js';
+import { COMMON_ISO_CURRENCIES } from '../tools/builtin/finance/money.js';
 
 const userSchema = new Schema(
   {
@@ -49,6 +50,20 @@ const userSchema = new Schema(
       requireApprovalForMediumRisk: {
         type: Boolean,
         default: false,
+      },
+      /** User's preferred ISO 4217 uppercase 3-letter currency (no silent conversion). */
+      defaultCurrency: {
+        type: String,
+        uppercase: true,
+        trim: true,
+        minlength: 3,
+        maxlength: 3,
+        default: 'INR',
+        validate: {
+          validator: (value: string) =>
+            /^[A-Z]{3}$/.test(value) && COMMON_ISO_CURRENCIES.has(value),
+          message: 'defaultCurrency must be a valid supported ISO 4217 currency code',
+        },
       },
     },
   },
