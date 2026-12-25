@@ -25,6 +25,44 @@ export {
   type ToolExecutionDocument,
 } from './ToolExecution.js';
 export {
+  ProjectArtifactModel,
+  ARTIFACT_LANGUAGES,
+  type ArtifactLanguage,
+  type ProjectArtifactDocument,
+} from './ProjectArtifact.js';
+export {
+  DatasetModel,
+  DATASET_FORMATS,
+  type DatasetFormat,
+  type DatasetDocument,
+} from './Dataset.js';
+export {
+  ProductivityItemModel,
+  PRODUCTIVITY_ITEM_TYPES,
+  PRODUCTIVITY_STATUSES,
+  PRODUCTIVITY_PRIORITIES,
+  type ProductivityItemType,
+  type ProductivityStatus,
+  type ProductivityPriority,
+  type ProductivityItemDocument,
+} from './ProductivityItem.js';
+export {
+  TransactionModel,
+  FINANCE_TRANSACTION_TYPES,
+  FINANCE_CATEGORIES,
+  PAYMENT_METHODS,
+  type FinanceTransactionType,
+  type FinanceCategory,
+  type PaymentMethod,
+  type TransactionDocument,
+} from './Transaction.js';
+export {
+  BudgetModel,
+  BUDGET_CATEGORIES,
+  type BudgetCategory,
+  type BudgetDocument,
+} from './Budget.js';
+export {
   MemoryEntryModel,
   type MemoryEntryDocument,
 } from './MemoryEntry.js';
