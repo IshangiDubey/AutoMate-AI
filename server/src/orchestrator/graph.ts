@@ -672,6 +672,8 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
               toolId: tool.id,
               input: resolveToolInput(step),
               userId: state.userId,
+              userRole: state.userRole,
+              userScopes: state.userScopes,
               taskId: state.taskId,
               stepIndex: step.stepIndex,
               executionId,
@@ -831,9 +833,29 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
       }, Math.max(100, remainingDurationMs));
 
       try {
+        const stepDecision = hasApprovalForStep(
+          state.approvalDecisions,
+          step.stepIndex,
+        );
+        const agentApproval = stepDecision
+          ? {
+              approvalId: stepDecision.approvalId,
+              userId: state.userId,
+              taskId: state.taskId,
+              stepIndex: stepDecision.stepIndex,
+              toolId: stepDecision.toolId ?? step.toolName ?? `${step.agent}:action`,
+              executionId: stepDecision.executionId ?? null,
+              inputHash: stepDecision.inputHash ?? null,
+              status: stepDecision.decision,
+              decisionNote: stepDecision.note ?? null,
+            }
+          : null;
+
         const result = await agent.executeStep({
           taskId: state.taskId,
           userId: state.userId,
+          userRole: state.userRole,
+          userScopes: state.userScopes,
           objective: state.objective,
           step,
           attempt,
@@ -843,6 +865,7 @@ export function buildOrchestratorGraph(deps: OrchestratorGraphDeps) {
           remainingDurationMs,
           lastFailureDiagnosis: state.lastFailureDiagnosis,
           toolExecutor: toolExecutionEngine,
+          approval: agentApproval,
         });
 
         const durationMs = Date.now() - startedAt.getTime();

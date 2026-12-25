@@ -29,7 +29,9 @@ export type ToolErrorCode =
   | 'DOCKER_DISABLED'
   | 'DOCKER_UNAVAILABLE'
   | 'SANDBOX_POLICY_VIOLATION'
-  | 'SANDBOX_EXECUTION_FAILED';
+  | 'SANDBOX_EXECUTION_FAILED'
+  | 'SEARCH_PROVIDER_NOT_CONFIGURED'
+  | 'SSRF_BLOCKED';
 
 export interface ToolErrorOptions {
   code: ToolErrorCode;

@@ -1,3 +1,9 @@
+import { env } from '../config/env.js';
+import { CodingAgent } from './codingAgent.js';
+import { DataAnalysisAgent } from './dataAnalysisAgent.js';
+import { FinanceAgent } from './financeAgent.js';
+import { ProductivityAgent } from './productivityAgent.js';
+import { ResearchAgent } from './researchAgent.js';
 import type {
   AgentCapabilities,
   SpecialistAgent,
@@ -31,8 +37,15 @@ export class AgentRegistry {
 }
 
 export function createDefaultAgentRegistry(): AgentRegistry {
-  // Specialised agent implementations are intentionally deferred to Milestone 6.
-  // The orchestrator checks registration explicitly and fails honestly instead
-  // of fabricating completion when a required agent is not yet implemented.
-  return new AgentRegistry();
+  const registry = new AgentRegistry();
+  registry.register(
+    new ResearchAgent({ maxQueries: env.RESEARCH_MAX_QUERIES }),
+  );
+  registry.register(
+    new CodingAgent({ maxDebugIterations: env.CODING_MAX_DEBUG_ITERATIONS }),
+  );
+  registry.register(new DataAnalysisAgent());
+  registry.register(new ProductivityAgent());
+  registry.register(new FinanceAgent());
+  return registry;
 }

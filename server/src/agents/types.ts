@@ -5,11 +5,13 @@ import type {
   StepObservation,
 } from '../orchestrator/types.js';
 import type { ToolExecutionEngine } from '../tools/executionEngine.js';
+import type { VerifiedApprovalBinding } from '../tools/types.js';
 
 export const SPECIALIST_AGENT_NAMES = [
   'Development',
   'Research',
   'Documents',
+  'DataAnalysis',
   'Productivity',
   'Finance',
 ] as const;
@@ -26,6 +28,8 @@ export interface AgentCapabilities {
 export interface AgentExecutionContext {
   taskId: string;
   userId: string;
+  userRole: 'user' | 'admin';
+  userScopes: string[];
   objective: string;
   step: PlannedStep;
   attempt: number;
@@ -35,6 +39,7 @@ export interface AgentExecutionContext {
   remainingDurationMs: number;
   lastFailureDiagnosis?: string | null;
   toolExecutor?: ToolExecutionEngine;
+  approval?: VerifiedApprovalBinding | null;
 }
 
 export interface AgentStepResult {
