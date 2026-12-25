@@ -201,9 +201,11 @@ describe('DockerSandboxRunner Fail-Closed & Lifecycle (Mocked Unit Tests)', () =
 // Real Docker integration tests — executed ONLY when a live Docker daemon is reachable.
 // Never reported as passing when skipped.
 describe('DockerSandboxRunner (Live Docker Integration — Conditional)', () => {
-  it('detects live Docker daemon availability honestly', async () => {
-    const liveRunner = new DockerSandboxRunner({ config: BASE_CONFIG });
-    const availability = await liveRunner.checkAvailability(3000);
+  it('executes real Python and JavaScript in isolated containers with verified security boundaries', async () => {
+    const liveRunner = new DockerSandboxRunner({
+      config: { ...BASE_CONFIG, timeoutMs: 15_000 },
+    });
+    const availability = await liveRunner.checkAvailability(5000);
 
     if (!availability.available) {
       // Honest skip notice: daemon is stopped in this environment.
@@ -211,12 +213,47 @@ describe('DockerSandboxRunner (Live Docker Integration — Conditional)', () => 
       return;
     }
 
-    const res = await liveRunner.run({
-      language: 'javascript',
-      code: 'console.log("SANDBOX_OK")',
-      timeoutMs: 10_000,
+    const pyRes = await liveRunner.run({
+      language: 'python',
+      code: [
+        'import os, sys, socket',
+        'print("PY_OK", sys.stdin.read().strip())',
+        'print("UID=" + str(os.getuid()))',
+        'print("SOCK=" + str(os.path.exists("/var/run/docker.sock")))',
+        'try:',
+        '    socket.create_connection(("1.1.1.1", 53), timeout=1)',
+        '    print("NET=OPEN")',
+        'except Exception:',
+        '    print("NET=BLOCKED")',
+        'try:',
+        '    open("/root_write_test", "w").write("x")',
+        '    print("ROOTFS=WRITABLE")',
+        'except Exception:',
+        '    print("ROOTFS=READONLY")',
+      ].join('\n'),
+      stdin: 'STDIN_OK',
+      timeoutMs: 15_000,
     });
-    expect(res.exitCode).toBe(0);
-    expect(res.stdout).toContain('SANDBOX_OK');
-  });
+    expect(pyRes.exitCode).toBe(0);
+    expect(pyRes.stdout).toContain('PY_OK STDIN_OK');
+    expect(pyRes.stdout).toContain('UID=65534');
+    expect(pyRes.stdout).toContain('SOCK=False');
+    expect(pyRes.stdout).toContain('NET=BLOCKED');
+    expect(pyRes.stdout).toContain('ROOTFS=READONLY');
+
+    const jsRes = await liveRunner.run({
+      language: 'javascript',
+      code: 'const fs = require("fs"); console.log("JS_OK", "UID=" + process.getuid(), "SOCK=" + fs.existsSync("/var/run/docker.sock"));',
+      timeoutMs: 15_000,
+    });
+    expect(jsRes.exitCode).toBe(0);
+    expect(jsRes.stdout).toContain('JS_OK UID=65534 SOCK=false');
+
+    const timedOutRes = await liveRunner.run({
+      language: 'python',
+      code: 'import time; time.sleep(30)',
+      timeoutMs: 1200,
+    });
+    expect(timedOutRes.timedOut).toBe(true);
+  }, 45_000);
 });

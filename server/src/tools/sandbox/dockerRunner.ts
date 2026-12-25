@@ -252,6 +252,10 @@ export class DockerSandboxRunner {
 
     try {
       tempDir = await mkdtemp(join(tmpdir(), 'automate-sbx-'));
+      // Allow non-root container UID (e.g. 65534) to traverse the :ro mount on native Linux hosts.
+      await chmod(tempDir, 0o755).catch(() => {
+        // Windows chmod is limited; Docker mounts directory read-only (:ro)
+      });
       const scriptPath = join(tempDir, scriptFileName);
       await writeFile(scriptPath, input.code, { encoding: 'utf8', mode: 0o444 });
       await chmod(scriptPath, 0o444).catch(() => {
