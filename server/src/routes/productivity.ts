@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireScope } from '../middleware/auth.js';
 import { requireDatabase } from '../middleware/requireDb.js';
 import { validateRequest } from '../middleware/validate.js';
 import {
@@ -13,7 +13,7 @@ import {
   computeProductivitySummary,
   isoDateWithTimezoneSchema,
 } from '../tools/index.js';
-import { ForbiddenError, NotFoundError } from '../utils/errors.js';
+import { NotFoundError } from '../utils/errors.js';
 
 const router = Router();
 const repository = new MongoProductivityItemRepository();
@@ -57,20 +57,6 @@ const summaryQuerySchema = z.object({
   referenceDate: isoDateWithTimezoneSchema.optional(),
   timezone: z.string().trim().min(1).max(64).default('UTC'),
 });
-
-function requireScope(scope: string) {
-  return (
-    req: Parameters<typeof requireAuth>[0],
-    _res: Parameters<typeof requireAuth>[1],
-    next: Parameters<typeof requireAuth>[2],
-  ) => {
-    if (!req.user?.scopes?.includes(scope)) {
-      next(new ForbiddenError(`Missing required permission scope: ${scope}`));
-      return;
-    }
-    next();
-  };
-}
 
 router.use(requireDatabase, requireAuth);
 

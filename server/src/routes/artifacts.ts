@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireScope } from '../middleware/auth.js';
 import { requireDatabase } from '../middleware/requireDb.js';
 import { validateRequest } from '../middleware/validate.js';
 import { MongoProjectArtifactRepository } from '../tools/index.js';
@@ -24,6 +24,7 @@ router.use(requireDatabase, requireAuth);
 
 router.get(
   '/',
+  requireScope('artifacts:read'),
   validateRequest({ query: listQuerySchema }),
   async (req, res) => {
     const query = (res.locals.validated?.query ?? {}) as z.infer<
@@ -43,6 +44,7 @@ router.get(
 
 router.get(
   '/:id',
+  requireScope('artifacts:read'),
   validateRequest({ params: objectIdParamSchema }),
   async (req, res) => {
     const { id } = res.locals.validated!.params as z.infer<
@@ -63,6 +65,7 @@ router.get(
 
 router.delete(
   '/:id',
+  requireScope('artifacts:write'),
   validateRequest({ params: objectIdParamSchema }),
   async (req, res) => {
     const { id } = res.locals.validated!.params as z.infer<

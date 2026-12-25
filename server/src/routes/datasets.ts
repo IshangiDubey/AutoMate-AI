@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { env } from '../config/env.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireScope } from '../middleware/auth.js';
 import { requireDatabase } from '../middleware/requireDb.js';
 import { validateRequest } from '../middleware/validate.js';
 import { DATASET_FORMATS } from '../models/index.js';
@@ -9,7 +9,7 @@ import {
   MongoDatasetRepository,
   parseAndValidateDataset,
 } from '../tools/index.js';
-import { ForbiddenError, NotFoundError } from '../utils/errors.js';
+import { NotFoundError } from '../utils/errors.js';
 
 const router = Router();
 const datasetRepository = new MongoDatasetRepository();
@@ -23,20 +23,6 @@ const uploadDatasetSchema = z.object({
   format: z.enum(DATASET_FORMATS),
   content: z.string().min(1),
 });
-
-function requireScope(scope: string) {
-  return (
-    req: Parameters<typeof requireAuth>[0],
-    _res: Parameters<typeof requireAuth>[1],
-    next: Parameters<typeof requireAuth>[2],
-  ) => {
-    if (!req.user?.scopes?.includes(scope)) {
-      next(new ForbiddenError(`Missing required permission scope: ${scope}`));
-      return;
-    }
-    next();
-  };
-}
 
 router.use(requireDatabase, requireAuth);
 

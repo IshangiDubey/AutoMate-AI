@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireScope } from '../middleware/auth.js';
 import { requireDatabase } from '../middleware/requireDb.js';
 import { validateRequest } from '../middleware/validate.js';
 import {
@@ -23,7 +23,7 @@ import {
   parseAmountToMinorUnits,
   periodSchema,
 } from '../tools/index.js';
-import { ForbiddenError, NotFoundError, ValidationError } from '../utils/errors.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 
 const router = Router();
 const repository = new MongoFinanceRepository();
@@ -102,20 +102,6 @@ const budgetStatusQuerySchema = z.object({
   period: periodSchema,
   currency: currencyCodeSchema.default('INR'),
 });
-
-function requireScope(scope: string) {
-  return (
-    req: Parameters<typeof requireAuth>[0],
-    _res: Parameters<typeof requireAuth>[1],
-    next: Parameters<typeof requireAuth>[2],
-  ) => {
-    if (!req.user?.scopes?.includes(scope)) {
-      next(new ForbiddenError(`Missing required permission scope: ${scope}`));
-      return;
-    }
-    next();
-  };
-}
 
 function getMonthRange(period: string): { from: Date; to: Date } {
   const [yearStr, monthStr] = period.split('-');

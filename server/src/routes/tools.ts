@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireScope } from '../middleware/auth.js';
 import { requireDatabase } from '../middleware/requireDb.js';
 import { validateRequest } from '../middleware/validate.js';
 import { ToolExecutionModel } from '../models/index.js';
@@ -36,7 +36,7 @@ const listExecutionsQuerySchema = z.object({
     .optional(),
 });
 
-router.use(requireAuth);
+router.use(requireAuth, requireScope('tools:read'));
 
 router.get('/', async (_req, res) => {
   const tools = getToolRegistry().listMetadata();
